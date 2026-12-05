@@ -38,7 +38,7 @@
   <link href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700;800&display=swap"
     rel="stylesheet">
 
-  <link rel="stylesheet" href="css/styles.css?v=2.6">
+  <link rel="stylesheet" href="css/styles.css?v=2.7">
   <!-- Biblioteca de iconos modernos Lucide (versión fijada) -->
   <script src="https://unpkg.com/lucide@0.460.0" defer></script>
 </head>
@@ -1282,6 +1282,81 @@
     </div>
   </div>
 
+  <!-- 6.3. MODAL DE CONFIRMACIÓN Y ALERTA ESTILIZADO (REEMPLAZA CONFIRM/ALERT NATIVOS) -->
+  <div id="modal-sistema-dialogo" class="modal-backdrop modal-dialogo-backdrop" role="alertdialog" aria-modal="true"
+    aria-hidden="true" aria-labelledby="dialogo-titulo" aria-describedby="dialogo-mensaje" style="display: none;">
+    <div class="modal-box modal-dialogo-box" role="document">
+      <div class="modal-dialogo-header">
+        <div id="dialogo-icono-wrap" class="dialogo-icono-wrap primary">
+          <i id="dialogo-icono" data-lucide="help-circle" class="dialogo-icono-svg"></i>
+        </div>
+        <div class="dialogo-header-texto">
+          <h3 id="dialogo-titulo" class="dialogo-titulo">Confirmación</h3>
+          <p id="dialogo-subtitulo" class="dialogo-subtitulo" style="display: none;"></p>
+        </div>
+        <button type="button" class="modal-close-btn" onclick="resolverDialogoSistema(false)" title="Cerrar"
+          aria-label="Cerrar diálogo">&times;</button>
+      </div>
+
+      <div class="modal-body modal-dialogo-body">
+        <p id="dialogo-mensaje" class="dialogo-mensaje"></p>
+      </div>
+
+      <div class="modal-footer modal-dialogo-footer">
+        <button type="button" id="dialogo-btn-cancelar" class="btn btn-secondary"
+          onclick="resolverDialogoSistema(false)">Cancelar</button>
+        <button type="button" id="dialogo-btn-confirmar" class="btn btn-primary"
+          onclick="resolverDialogoSistema(true)">Confirmar</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- 6.4. ERROR BOUNDARY GLOBAL: PANEL VISUAL ANTE ERRORES INESPERADOS -->
+  <div id="modal-error-boundary" class="modal-backdrop modal-dialogo-backdrop" role="alertdialog" aria-modal="true"
+    aria-hidden="true" aria-labelledby="eb-titulo" style="display: none;">
+    <div class="modal-box modal-error-boundary-box" role="document">
+      <div class="error-boundary-header">
+        <div class="error-boundary-badge-icon">
+          <i data-lucide="shield-alert" class="ui-icon-lg"></i>
+        </div>
+        <div>
+          <span class="error-boundary-kicker">Protección de la Tienda</span>
+          <h3 id="eb-titulo">Ocurrió un inconveniente inesperado</h3>
+        </div>
+        <button type="button" class="modal-close-btn" onclick="cerrarModalErrorBoundary()" title="Cerrar aviso"
+          aria-label="Cerrar aviso de error">&times;</button>
+      </div>
+
+      <div class="modal-body error-boundary-body">
+        <p id="eb-mensaje-amigable" class="error-boundary-desc">
+          Detectamos un error al procesar esta acción. Tu carrito y tus datos guardados están a salvo.
+        </p>
+
+        <div class="error-boundary-meta-row">
+          <span><strong>Sección:</strong> <span id="eb-contexto">Aplicación</span></span>
+          <span><strong>Hora:</strong> <span id="eb-hora">--:--</span></span>
+        </div>
+
+        <details class="error-boundary-details">
+          <summary>Ver detalle técnico del error</summary>
+          <pre id="eb-detalle-tecnico" class="error-boundary-stack"></pre>
+        </details>
+      </div>
+
+      <div class="modal-footer error-boundary-footer">
+        <button type="button" class="btn btn-secondary btn-sm" onclick="copiarDetalleErrorBoundary()">
+          <i data-lucide="copy" class="ui-icon"></i> Copiar detalle
+        </button>
+        <button type="button" class="btn btn-secondary btn-sm" onclick="recuperarVistaDesdeErrorBoundary()">
+          <i data-lucide="home" class="ui-icon"></i> Ir al Catálogo
+        </button>
+        <button type="button" id="eb-btn-reintentar" class="btn btn-primary btn-sm" onclick="reintentarDesdeErrorBoundary()">
+          <i data-lucide="refresh-cw" class="ui-icon"></i> Reintentar
+        </button>
+      </div>
+    </div>
+  </div>
+
   <!-- Botón Flotante de WhatsApp para Atención al Cliente -->
   <a id="btn-whatsapp-flotante" href="#" class="btn-whatsapp-flotante" onclick="abrirWhatsappConsulta(event)"
     title="¿Dudas con algún molde? Escríbeme por WhatsApp" aria-label="Contactar por WhatsApp">
@@ -1292,8 +1367,12 @@
     <span class="wa-float-tooltip">¿Dudas con los moldes? <strong>Chatea con Giu</strong></span>
   </a>
 
-  <!-- Mensaje flotante de notificación (Toast) -->
-  <div id="toast" class="toast"></div>
+  <!-- Mensaje flotante de notificación (Toast estilizado Cosé con Giu) -->
+  <div id="toast" class="toast toast-info" role="status" aria-live="polite" aria-atomic="true">
+    <span id="toast-icon-wrap" class="toast-icon-wrap" aria-hidden="true"></span>
+    <span id="toast-message" class="toast-message"></span>
+    <button type="button" class="toast-close-btn" onclick="ocultarToast()" aria-label="Cerrar notificación">&times;</button>
+  </div>
 
   <!-- Pie de Página Enriquecido (Trust, Redes y Contacto) -->
   <footer class="footer">
@@ -1392,9 +1471,9 @@
   <!-- Cliente oficial de Supabase v2 desde CDN (versión fijada) -->
   <script src="https://unpkg.com/@supabase/supabase-js@2.46.1/dist/umd/supabase.js"></script>
   <!-- Conector y servicios de Supabase para producción -->
-  <script src="js/supabase.js?v=2.6"></script>
+  <script src="js/supabase.js?v=2.7"></script>
   <!-- Lógica principal de la aplicación -->
-  <script src="js/app.js?v=2.6"></script>
+  <script src="js/app.js?v=2.7"></script>
 </body>
 
 </html>

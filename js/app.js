@@ -177,24 +177,229 @@ function restaurarVistaDesdeHash() {
 
 /**
  * ====================================================================
+ * 0. ERROR BOUNDARIES Y DIÁLOGOS ESTILIZADOS (SISTEMA DE RESILIENCIA)
+ * ====================================================================
+ */
+const registroErroresBoundary = [];
+let ultimoErrorBoundaryFirma = "";
+let ultimoErrorBoundaryTs = 0;
+let errorBoundaryActual = null;
+let callbackReintentoBoundary = null;
+let resolverDialogoPendiente = null;
+
+function inicializarErrorBoundariesGlobales() {
+  if (typeof window === "undefined" || window.__coseErrorBoundariesActivos) return;
+  window.__coseErrorBoundariesActivos = true;
+
+  window.addEventListener("error", (event) => {
+    // Ignorar errores benignos de red/layout del navegador sin impacto funcional
+    const msg = String(event?.message || "");
+    if (msg.includes("ResizeObserver loop")) return;
+    const errObj = event?.error || new Error(msg || "Error de ejecución en la aplicación");
+    const origen = event?.filename ? `${event.filename.split("/").pop()}:${event.lineno || 0}` : "Script";
+    registrarYMostrarErrorBoundary(`Runtime (${origen})`, errObj);
+  });
+
+  window.addEventListener("unhandledrejection", (event) => {
+    const razon = event?.reason;
+    const msg = typeof razon === "string" ? razon : (razon?.message || "");
+    // No bloquear por errores menores de carga de iconos o extensiones
+    if (msg.includes("lucide") || msg.includes("Extension context")) return;
+    const errObj = razon instanceof Error ? razon : new Error(msg || "Error asíncrono inesperado");
+    registrarYMostrarErrorBoundary("Operación Asíncrona", errObj);
+  });
+}
+
+function construirDetalleError(contexto, error) {
+  const mensaje = error?.message ? String(error.message) : String(error || "Error desconocido");
+  const stack = error?.stack ? String(error.stack).split("\n").slice(0, 6).join("\n") : "Sin traza disponible";
+  const hora = new Date().toLocaleTimeString("es-AR", { hour: "2-digit", minute: "2-digit", second: "2-digit" });
+  return { contexto, mensaje, stack, hora };
+}
+
+function registrarYMostrarErrorBoundary(contexto, error, reintentarFn = null, contenedor = null) {
+  const info = construirDetalleError(contexto, error);
+  console.error(`[ErrorBoundary - ${contexto}]`, error);
+
+  registroErroresBoundary.unshift(info);
+  if (registroErroresBoundary.length > 20) registroErroresBoundary.pop();
+
+  if (contenedor) {
+    renderizarFallbackErrorBoundary(contenedor, info, reintentarFn);
+    return;
+  }
+
+  // Deduplicación anti-bucle si el mismo error se dispara repetidamente en 2.5s
+  const firma = `${contexto}|${info.mensaje}`;
+  const ahora = Date.now();
+  if (firma === ultimoErrorBoundaryFirma && ahora - ultimoErrorBoundaryTs < 2500) {
+    return;
+  }
+  ultimoErrorBoundaryFirma = firma;
+  ultimoErrorBoundaryTs = ahora;
+
+  mostrarErrorBoundaryGlobal(info, reintentarFn);
+}
+
+/**
+ * Envuelve el renderizado o ejecución de una vista/sección para aislar fallos sin romper el resto de la tienda
+ */
+function ejecutarConErrorBoundary(contexto, fn, contenedorId = null, reintentarFn = null) {
+  try {
+    const resultado = fn();
+    if (resultado && typeof resultado.catch === "function") {
+      return resultado.catch(err => {
+        const cont = contenedorId ? document.getElementById(contenedorId) : null;
+        registrarYMostrarErrorBoundary(contexto, err, reintentarFn || fn, cont);
+        return null;
+      });
+    }
+    return resultado;
+  } catch (err) {
+    const cont = contenedorId ? document.getElementById(contenedorId) : null;
+    registrarYMostrarErrorBoundary(contexto, err, reintentarFn || fn, cont);
+    return null;
+  }
+}
+
+function renderizarFallbackErrorBoundary(contenedor, info, reintentarFn = null) {
+  if (!contenedor) return;
+  errorBoundaryActual = info;
+  callbackReintentoBoundary = typeof reintentarFn === "function" ? reintentarFn : null;
+
+  contenedor.innerHTML = `
+    <div class="error-boundary-card" role="alert">
+      <div class="error-boundary-card-icon">
+        <i data-lucide="shield-alert" class="ui-icon-lg"></i>
+      </div>
+      <h4>No pudimos mostrar "${escaparHTML(info.contexto)}"</h4>
+      <p>
+        Ocurrió un inconveniente temporal al cargar esta sección. Tu carrito y tus datos guardados están a salvo.
+      </p>
+      <details class="error-boundary-details">
+        <summary>Ver detalle técnico (${escaparHTML(info.hora)})</summary>
+        <pre class="error-boundary-stack">${escaparHTML(info.mensaje)}\n\n${escaparHTML(info.stack)}</pre>
+      </details>
+      <div class="error-boundary-card-actions">
+        <button type="button" class="btn btn-primary btn-sm" onclick="reintentarDesdeErrorBoundary()">
+          <i data-lucide="refresh-cw" class="ui-icon"></i> Reintentar
+        </button>
+        <button type="button" class="btn btn-secondary btn-sm" onclick="copiarDetalleErrorBoundary()">
+          <i data-lucide="copy" class="ui-icon"></i> Copiar detalle
+        </button>
+        <button type="button" class="btn btn-secondary btn-sm" onclick="recuperarVistaDesdeErrorBoundary()">
+          <i data-lucide="home" class="ui-icon"></i> Ir al Catálogo
+        </button>
+      </div>
+    </div>
+  `;
+  actualizarIconosLucide();
+}
+
+function mostrarErrorBoundaryGlobal(info, reintentarFn = null) {
+  errorBoundaryActual = info;
+  callbackReintentoBoundary = typeof reintentarFn === "function" ? reintentarFn : null;
+
+  const modal = document.getElementById("modal-error-boundary");
+  if (!modal) {
+    mostrarToast(`Error en ${info.contexto}: ${info.mensaje}`, "error", 5000);
+    return;
+  }
+
+  const elCtx = document.getElementById("eb-contexto");
+  const elHora = document.getElementById("eb-hora");
+  const elDetalle = document.getElementById("eb-detalle-tecnico");
+  const btnReintentar = document.getElementById("eb-btn-reintentar");
+
+  if (elCtx) elCtx.textContent = info.contexto || "Aplicación";
+  if (elHora) elHora.textContent = info.hora || "";
+  if (elDetalle) elDetalle.textContent = `${info.mensaje}\n\n${info.stack}`;
+  if (btnReintentar) btnReintentar.style.display = callbackReintentoBoundary ? "inline-flex" : "none";
+
+  modal.style.display = "flex";
+  modal.setAttribute("aria-hidden", "false");
+  actualizarIconosLucide();
+}
+
+function cerrarModalErrorBoundary() {
+  const modal = document.getElementById("modal-error-boundary");
+  if (modal) {
+    modal.style.display = "none";
+    modal.setAttribute("aria-hidden", "true");
+  }
+}
+
+function reintentarDesdeErrorBoundary() {
+  const fn = callbackReintentoBoundary;
+  cerrarModalErrorBoundary();
+  if (typeof fn === "function") {
+    fn();
+  } else {
+    window.location.reload();
+  }
+}
+
+function recuperarVistaDesdeErrorBoundary() {
+  cerrarModalErrorBoundary();
+  if (typeof cambiarVista === "function") {
+    cambiarVista("catalogo");
+  } else {
+    window.location.hash = "";
+    window.location.reload();
+  }
+}
+
+async function copiarDetalleErrorBoundary() {
+  if (!errorBoundaryActual) return;
+  const reporte = `[Cosé con Giu - Reporte de Error]\nSección: ${errorBoundaryActual.contexto}\nHora: ${errorBoundaryActual.hora}\nMensaje: ${errorBoundaryActual.mensaje}\n\n${errorBoundaryActual.stack}`;
+  try {
+    if (navigator.clipboard && navigator.clipboard.writeText) {
+      await navigator.clipboard.writeText(reporte);
+      mostrarToast("✓ Detalle del error copiado al portapapeles.", "success");
+      return;
+    }
+  } catch (e) {}
+  mostrarToast("No se pudo copiar automáticamente. Abrí el detalle técnico para seleccionarlo.", "warning");
+}
+
+inicializarErrorBoundariesGlobales();
+
+/**
+ * ====================================================================
  * INICIALIZACIÓN
  * ====================================================================
  */
 document.addEventListener("DOMContentLoaded", () => {
-  cargarDatosDesdeLocalStorage();
-  cargarCategorias();
-  cargarDatosBancarios();
-  actualizarCategoriasUI();
-  renderCatalogo();
-  renderCarrito();
-  renderAdmin();
-  actualizarContadorCarrito();
-  actualizarIconosLucide();
-  actualizarBadgeSupabaseUI();
-  inicializarAuthAdmin();
+  ejecutarConErrorBoundary("Carga Inicial de la Tienda", () => {
+    cargarDatosDesdeLocalStorage();
+    cargarCategorias();
+    cargarDatosBancarios();
+    actualizarCategoriasUI();
+    renderCatalogo();
+    renderCarrito();
+    renderAdmin();
+    actualizarContadorCarrito();
+    actualizarIconosLucide();
+    actualizarBadgeSupabaseUI();
+    inicializarAuthAdmin();
 
-  // Restaurar vista según el hash de la URL (deep linking: permite recargar sin perder la vista actual)
-  restaurarVistaDesdeHash();
+    // Restaurar vista según el hash de la URL (deep linking: permite recargar sin perder la vista actual)
+    restaurarVistaDesdeHash();
+  });
+
+  // Cierre al hacer clic fuera en modales de diálogo y error boundary
+  const modalDialogo = document.getElementById("modal-sistema-dialogo");
+  if (modalDialogo) {
+    modalDialogo.addEventListener("click", (e) => {
+      if (e.target === modalDialogo) resolverDialogoSistema(false);
+    });
+  }
+  const modalEB = document.getElementById("modal-error-boundary");
+  if (modalEB) {
+    modalEB.addEventListener("click", (e) => {
+      if (e.target === modalEB) cerrarModalErrorBoundary();
+    });
+  }
 
   // Escuchar cambios de hash y navegación con botones "Atrás/Adelante" del navegador
   window.addEventListener("hashchange", restaurarVistaDesdeHash);
@@ -204,13 +409,13 @@ document.addEventListener("DOMContentLoaded", () => {
   window.addEventListener("keydown", manejarTeclaEscapeModales);
 
   // Procesar parámetros en la URL (?descarga=ORD-XXXX) si el cliente viene de un enlace directo
-  procesarParametrosDescargaUrl();
+  ejecutarConErrorBoundary("Acceso por Enlace de Descarga", () => procesarParametrosDescargaUrl());
 
   // Procesar retorno automático de pago con Mercado Pago si la URL contiene parámetros
-  procesarRetornoMercadoPago();
+  ejecutarConErrorBoundary("Retorno de Pago Mercado Pago", () => procesarRetornoMercadoPago(), null, procesarRetornoMercadoPago);
 
   // Sincronización transparente con base de datos Supabase en segundo plano
-  sincronizarConSupabaseSiAplica();
+  ejecutarConErrorBoundary("Sincronización con Supabase", () => sincronizarConSupabaseSiAplica(), null, sincronizarConSupabaseSiAplica);
 
   // Escuchar cambios en el precio normal para calcular 10% OFF si está seleccionada la promo automática
   const inputPrecioNormal = document.getElementById("producto-precio");
@@ -905,7 +1110,13 @@ async function confirmarEliminarCategoria(nombreCat) {
     mensaje = `Atención: Hay ${moldesAfectados.length} molde(s) en la categoría "${catEncontrada}".\n\nSi la eliminas, pasarán automáticamente a la categoría "Otros".\n\n¿Deseas continuar?`;
   }
 
-  const confirmado = window.confirm(mensaje);
+  const confirmado = await mostrarConfirmacion({
+    titulo: moldesAfectados.length > 0 ? "Categoría con moldes asociados" : "Eliminar categoría",
+    mensaje,
+    textoConfirmar: "Sí, eliminar",
+    variante: "danger",
+    icono: "trash-2"
+  });
   if (!confirmado) return;
 
   // Si hay moldes afectados, los reasignamos a "Otros"
@@ -1692,6 +1903,10 @@ function irAImagenCard(productoId, nextIdx) {
  * Muestra la vista dedicada con el detalle de un molde individual
  */
 function verDetalleProducto(productoId) {
+  return ejecutarConErrorBoundary("Detalle del Molde", () => verDetalleProductoInterno(productoId), "producto-detalle-contenedor", () => verDetalleProducto(productoId));
+}
+
+function verDetalleProductoInterno(productoId) {
   const producto = productos.find(p => p.id === productoId);
   if (!producto) return;
 
@@ -1891,6 +2106,10 @@ function cambiarOrdenCatalogo(nuevoOrden) {
 }
 
 function renderCatalogo() {
+  return ejecutarConErrorBoundary("Catálogo de Moldes", renderCatalogoInterno, "catalogo-grid", renderCatalogo);
+}
+
+function renderCatalogoInterno() {
   const catalogoGrid = document.getElementById("catalogo-grid");
   const contadorEl = document.getElementById("catalogo-counter");
   if (!catalogoGrid) return;
@@ -2147,6 +2366,10 @@ function actualizarContadorCarrito() {
 }
 
 function renderCarrito() {
+  return ejecutarConErrorBoundary("Carrito de Compras", renderCarritoInterno, "carrito-contenedor", renderCarrito);
+}
+
+function renderCarritoInterno() {
   const contenedor = document.getElementById("carrito-contenedor");
   if (!contenedor) return;
 
@@ -3463,7 +3686,14 @@ async function eliminarProducto(id) {
   const producto = productos.find(p => p.id === id);
   if (!producto) return;
 
-  const confirmacion = confirm(`¿Estás seguro de que deseas eliminar "${producto.nombre}" del catálogo?`);
+  const confirmacion = await mostrarConfirmacion({
+    titulo: "Eliminar molde del catálogo",
+    subtitulo: producto.nombre,
+    mensaje: `¿Estás seguro de que deseas eliminar "${producto.nombre}" del catálogo?\nEsta acción quitará el molde de la tienda.`,
+    textoConfirmar: "Eliminar molde",
+    variante: "danger",
+    icono: "trash-2"
+  });
   if (!confirmacion) return;
 
   // Sincronización en la nube si Supabase está activo
@@ -3544,6 +3774,10 @@ function resetearFormulario() {
 }
 
 function renderAdmin() {
+  return ejecutarConErrorBoundary("Panel de Administración", renderAdminInterno, "tabla-admin-productos", renderAdmin);
+}
+
+function renderAdminInterno() {
   renderMetricasAdmin();
   renderPedidosAdmin();
   renderCatalogoAdmin();
@@ -4164,7 +4398,14 @@ async function eliminarPedido(pedidoId) {
   const pedido = pedidos.find(p => p.id === pedidoId);
   if (!pedido) return;
 
-  const confirmar = confirm(`¿Deseas eliminar permanentemente el registro del pedido ${pedido.codigo || ''} de ${pedido.cliente.nombre}?`);
+  const confirmar = await mostrarConfirmacion({
+    titulo: "Eliminar registro de pedido",
+    subtitulo: pedido.codigo || "",
+    mensaje: `¿Deseas eliminar permanentemente el registro del pedido ${pedido.codigo || ''} de ${pedido.cliente.nombre}?`,
+    textoConfirmar: "Eliminar pedido",
+    variante: "danger",
+    icono: "trash-2"
+  });
   if (!confirmar) return;
 
   // Sincronización en la nube si Supabase está activo
@@ -4274,8 +4515,14 @@ async function guardarConfigSupabaseDesdeModal() {
   mostrarToast("¡Base de datos conectada con éxito!");
 }
 
-function restablecerModoLocalSupabase() {
-  const confirmar = confirm("¿Deseas desconectar Supabase y volver al modo local con localStorage?");
+async function restablecerModoLocalSupabase() {
+  const confirmar = await mostrarConfirmacion({
+    titulo: "Desconectar Supabase",
+    mensaje: "¿Deseas desconectar Supabase y volver al modo local con localStorage?",
+    textoConfirmar: "Desconectar",
+    variante: "warning",
+    icono: "database-zap"
+  });
   if (!confirmar) return;
 
   supabaseBorrarConfiguracion();
@@ -4445,17 +4692,162 @@ function escaparHTML(texto) {
 }
 
 let toastTimeout;
-function mostrarToast(mensaje) {
+function inferirTipoToast(mensaje) {
+  const txt = String(mensaje || "").toLowerCase();
+  if (txt.includes("error") || txt.includes("no se pudo") || txt.includes("inválid") || txt.includes("expiró") || txt.includes("rechazad") || txt.includes("supera el límite") || txt.includes("no encontramos")) {
+    return "error";
+  }
+  if (txt.includes("⚠️") || txt.includes("⏳") || txt.includes("atención") || txt.includes("simulación") || txt.includes("debe existir") || txt.includes("requerida") || txt.includes("faltan") || txt.includes("vacío") || txt.includes("seleccioná") || txt.includes("por favor")) {
+    return "warning";
+  }
+  if (txt.includes("✓") || txt.includes("éxito") || txt.includes("aprobada") || txt.includes("listo") || txt.includes("conectada") || txt.includes("enviado") || txt.includes("copiado") || txt.includes("agregó") || txt.includes("guardad") || txt.includes("eliminad") || txt.includes("actualizad") || txt.includes("optimizada") || txt.includes("adjuntado")) {
+    return "success";
+  }
+  return "info";
+}
+
+function mostrarToast(mensaje, tipoODuracion = null, duracionOpcional = 3000) {
   const toast = document.getElementById("toast");
   if (!toast) return;
 
-  toast.textContent = mensaje;
-  toast.classList.add("show");
+  let tipo = "info";
+  let duracion = 3000;
+
+  if (typeof tipoODuracion === "number") {
+    duracion = tipoODuracion;
+    tipo = inferirTipoToast(mensaje);
+  } else if (typeof tipoODuracion === "string" && ["success", "error", "warning", "info"].includes(tipoODuracion)) {
+    tipo = tipoODuracion;
+    if (typeof duracionOpcional === "number") duracion = duracionOpcional;
+  } else {
+    tipo = inferirTipoToast(mensaje);
+    if (typeof duracionOpcional === "number") duracion = duracionOpcional;
+  }
+
+  const iconosPorTipo = {
+    success: "check-circle-2",
+    error: "alert-circle",
+    warning: "alert-triangle",
+    info: "sparkles"
+  };
+
+  const iconWrap = document.getElementById("toast-icon-wrap");
+  const msgEl = document.getElementById("toast-message");
+
+  if (iconWrap && msgEl) {
+    iconWrap.innerHTML = `<i data-lucide="${iconosPorTipo[tipo] || 'sparkles'}" aria-hidden="true"></i>`;
+    msgEl.textContent = mensaje;
+  } else {
+    toast.textContent = mensaje;
+  }
+
+  toast.className = `toast toast-${tipo} show`;
+  actualizarIconosLucide();
 
   clearTimeout(toastTimeout);
   toastTimeout = setTimeout(() => {
     toast.classList.remove("show");
-  }, 2500);
+  }, duracion);
+}
+
+function ocultarToast() {
+  const toast = document.getElementById("toast");
+  if (!toast) return;
+  clearTimeout(toastTimeout);
+  toast.classList.remove("show");
+}
+
+/**
+ * Diálogo modal estilizado al estilo Cosé con Giu (reemplaza window.confirm / window.alert nativos)
+ */
+function abrirDialogoSistema({
+  titulo = "Confirmación",
+  subtitulo = "",
+  mensaje = "",
+  textoConfirmar = "Confirmar",
+  textoCancelar = "Cancelar",
+  mostrarCancelar = true,
+  variante = "primary",
+  icono = "help-circle"
+} = {}) {
+  const modal = document.getElementById("modal-sistema-dialogo");
+  if (!modal) {
+    return Promise.resolve(mostrarCancelar ? window.confirm(mensaje) : (window.alert(mensaje), true));
+  }
+
+  if (typeof resolverDialogoPendiente === "function") {
+    resolverDialogoPendiente(false);
+  }
+
+  const elTitulo = document.getElementById("dialogo-titulo");
+  const elSubtitulo = document.getElementById("dialogo-subtitulo");
+  const elMensaje = document.getElementById("dialogo-mensaje");
+  const elIconWrap = document.getElementById("dialogo-icono-wrap");
+  const elIcon = document.getElementById("dialogo-icono");
+  const btnCancelar = document.getElementById("dialogo-btn-cancelar");
+  const btnConfirmar = document.getElementById("dialogo-btn-confirmar");
+
+  if (elTitulo) elTitulo.textContent = titulo;
+  if (elSubtitulo) {
+    elSubtitulo.textContent = subtitulo || "";
+    elSubtitulo.style.display = subtitulo ? "block" : "none";
+  }
+  if (elMensaje) elMensaje.textContent = mensaje;
+
+  if (elIconWrap) elIconWrap.className = `dialogo-icono-wrap ${variante}`;
+  if (elIcon) elIcon.setAttribute("data-lucide", icono);
+
+  if (btnCancelar) {
+    btnCancelar.style.display = mostrarCancelar ? "inline-flex" : "none";
+    btnCancelar.textContent = textoCancelar;
+  }
+
+  if (btnConfirmar) {
+    btnConfirmar.textContent = textoConfirmar;
+    let claseBtn = "btn btn-primary";
+    if (variante === "danger") claseBtn = "btn btn-danger";
+    else if (variante === "warning") claseBtn = "btn btn-warning-soft";
+    else if (variante === "success") claseBtn = "btn btn-free-download";
+    btnConfirmar.className = claseBtn;
+  }
+
+  modal.style.display = "flex";
+  modal.setAttribute("aria-hidden", "false");
+  actualizarIconosLucide();
+
+  return new Promise((resolve) => {
+    resolverDialogoPendiente = resolve;
+    setTimeout(() => {
+      if (btnConfirmar) btnConfirmar.focus();
+    }, 30);
+  });
+}
+
+function resolverDialogoSistema(valor) {
+  const modal = document.getElementById("modal-sistema-dialogo");
+  if (modal) {
+    modal.style.display = "none";
+    modal.setAttribute("aria-hidden", "true");
+  }
+  if (typeof resolverDialogoPendiente === "function") {
+    const fn = resolverDialogoPendiente;
+    resolverDialogoPendiente = null;
+    fn(Boolean(valor));
+  }
+}
+
+function mostrarConfirmacion(opciones) {
+  if (typeof opciones === "string") {
+    return abrirDialogoSistema({ mensaje: opciones });
+  }
+  return abrirDialogoSistema({ mostrarCancelar: true, ...opciones });
+}
+
+function mostrarAlerta(opciones) {
+  if (typeof opciones === "string") {
+    return abrirDialogoSistema({ titulo: "Aviso", mensaje: opciones, textoConfirmar: "Entendido", mostrarCancelar: false, variante: "info", icono: "info" });
+  }
+  return abrirDialogoSistema({ textoConfirmar: "Entendido", mostrarCancelar: false, variante: "info", icono: "info", ...opciones });
 }
 
 /**
@@ -5046,8 +5438,8 @@ async function consultarDescargasDesdeModal() {
     actualizarIconosLucide();
 
   } catch (err) {
-    console.error("Error al consultar descargas:", err);
-    mostrarToast("Error al consultar el pedido. Intenta nuevamente.");
+    registrarYMostrarErrorBoundary("Consulta de Descargas", err, consultarDescargasDesdeModal, contenedor);
+    mostrarToast("Error al consultar el pedido. Intenta nuevamente.", "error");
   } finally {
     if (btn) {
       btn.disabled = false;
@@ -5064,7 +5456,14 @@ async function aprobarTransferenciaYEnviarArchivos(pedidoId) {
   const pedido = pedidos.find(p => p.id === pedidoId || p.codigo === pedidoId);
   if (!pedido) return;
 
-  const confirmar = confirm(`¿Confirmas la recepción de la transferencia del pedido ${pedido.codigo} de ${pedido.cliente.nombre}?\n\nAl confirmar:\n1. El pedido pasará a Completada.\n2. Se enviará el correo automático con los enlaces de descarga directa y video tutorial.\n3. El cliente podrá descargar los archivos en la web.`);
+  const confirmar = await mostrarConfirmacion({
+    titulo: "Confirmar Transferencia y Enviar Moldes",
+    subtitulo: `${pedido.codigo} • ${pedido.cliente.nombre}`,
+    mensaje: `¿Confirmas la recepción de la transferencia del pedido ${pedido.codigo}?\n\nAl confirmar:\n1. El pedido pasará a Completada.\n2. Se enviará el correo automático con los enlaces de descarga directa y video tutorial.\n3. El cliente podrá descargar los archivos en la web.`,
+    textoConfirmar: "✓ Aprobar y Enviar",
+    variante: "success",
+    icono: "check-circle-2"
+  });
   if (!confirmar) return;
 
   pedido.estado = "completada";
@@ -5101,8 +5500,16 @@ async function aprobarTransferenciaYEnviarArchivos(pedidoId) {
     const urlDescarga = `${window.location.origin}?descarga=${encodeURIComponent(pedido.codigo)}&email=${encodeURIComponent(pedido.cliente.email)}`;
     const msg = encodeURIComponent(`¡Hola ${pedido.cliente.nombre}! Te confirmamos que tu transferencia para el pedido ${pedido.codigo} fue aprobada con éxito ✓. Ya te enviamos tus moldes al correo y podés descargarlos directamente desde aquí: ${urlDescarga}`);
 
-    setTimeout(() => {
-      const abrirWa = confirm(`¿Deseas abrir WhatsApp para avisarle también a ${pedido.cliente.nombre}?`);
+    setTimeout(async () => {
+      const abrirWa = await mostrarConfirmacion({
+        titulo: "Notificar por WhatsApp",
+        subtitulo: pedido.cliente.nombre,
+        mensaje: `El correo ya fue enviado a ${pedido.cliente.email}.\n\n¿Deseas abrir WhatsApp para avisarle también con su link directo a Mis Descargas?`,
+        textoConfirmar: "Abrir WhatsApp",
+        textoCancelar: "No, gracias",
+        variante: "success",
+        icono: "message-circle"
+      });
       if (abrirWa) {
         window.open(`https://api.whatsapp.com/send?phone=${waLimpio}&text=${msg}`, "_blank", "noopener,noreferrer");
       }
@@ -5137,6 +5544,16 @@ function procesarParametrosDescargaUrl() {
  */
 function manejarTeclaEscapeModales(e) {
   if (e.key !== "Escape") return;
+  const dialogo = document.getElementById("modal-sistema-dialogo");
+  if (dialogo && dialogo.style.display !== "none") {
+    resolverDialogoSistema(false);
+    return;
+  }
+  const eb = document.getElementById("modal-error-boundary");
+  if (eb && eb.style.display !== "none") {
+    cerrarModalErrorBoundary();
+    return;
+  }
   const visor = document.getElementById("modal-visor-comprobante");
   if (visor && visor.style.display !== "none") {
     cerrarModalComprobante();
