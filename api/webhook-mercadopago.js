@@ -2,7 +2,12 @@
 // Protección: Verificación de firma criptográfica HMAC-SHA256 (x-signature) y consulta directa a API oficial
 
 const crypto = require("crypto");
-const { procesarAprobacionMercadoPagoServer } = require("./enviar-email");
+const {
+  procesarAprobacionMercadoPagoServer,
+  obtenerUrlTiendaSegura,
+  aplicarCorsSeguro,
+  verificarRateLimitIp
+} = require("./enviar-email");
 
 /**
  * Valida la firma criptográfica x-signature enviada por Mercado Pago.
@@ -11,7 +16,9 @@ const { procesarAprobacionMercadoPagoServer } = require("./enviar-email");
 function validarFirmaMercadoPago(req, dataId) {
   const secret = process.env.MP_WEBHOOK_SECRET;
   if (!secret) {
-    // Si aún no está configurado el secret en Vercel, se permite el flujo pero se registra la advertencia didáctica
+    if (process.env.VERCEL_ENV === "production") {
+      console.warn("[Webhook MP] RECOMENDACIÓN DE SEGURIDAD: MP_WEBHOOK_SECRET no está configurado en Vercel.");
+    }
     return true;
   }
 
@@ -55,11 +62,14 @@ function validarFirmaMercadoPago(req, dataId) {
 }
 
 module.exports = async (req, res) => {
-  res.setHeader("Access-Control-Allow-Origin", "*");
-  res.setHeader("Access-Control-Allow-Methods", "GET,POST,OPTIONS");
+  aplicarCorsSeguro(req, res, "GET,POST,OPTIONS");
 
   if (req.method === "OPTIONS") {
     return res.status(200).end();
+  }
+
+  if (!verificarRateLimitIp(req, 60, "webhook-mp")) {
+    return res.status(429).json({ error: "Demasiadas solicitudes al webhook." });
   }
 
   // Credenciales activas exclusivamente desde variables de entorno seguras
@@ -90,9 +100,13 @@ module.exports = async (req, res) => {
       return res.status(401).json({ error: "Firma de webhook inválida o no autorizada." });
     }
 
+    if (paymentId && !/^\d+$/.test(String(paymentId).trim())) {
+      return res.status(400).json({ error: "Formato de paymentId inválido." });
+    }
+
     if (paymentId && (type === "payment" || !type)) {
       // 1. Consultamos el estado fáctico del pago directamente en la API oficial de Mercado Pago
-      const pagoRes = await fetch(`https://api.mercadopago.com/v1/payments/${paymentId}`, {
+      const pagoRes = await fetch(`https://api.mercadopago.com/v1/payments/${encodeURIComponent(String(paymentId).trim())}`, {
         headers: {
           "Authorization": `Bearer ${mpAccessToken}`
         }
@@ -107,18 +121,18 @@ module.exports = async (req, res) => {
           monto: pago.transaction_amount
         });
 
-        // 2. Si el pago fue acreditado y aprobado, actualizamos el pedido en Supabase y disparamos el email
+        // 2. Si el pago fue acreditado y aprobado, validar monto real, actualizar pedido en Supabase y enviar email
         if (pago.status === "approved" && pago.external_reference) {
           const codigoPedido = pago.external_reference;
-          const host = req.headers["x-forwarded-host"] || req.headers.host || "cosecongiu.vercel.app";
-          const proto = req.headers["x-forwarded-proto"] || "https";
-          const urlTienda = `${proto}://${host}`;
+          const urlTienda = obtenerUrlTiendaSegura(req);
 
           const resultadoMp = await procesarAprobacionMercadoPagoServer({
             supabaseUrl,
             supabaseKey,
             codigoPedido,
             numeroOperacion: String(pago.id),
+            montoPagado: Number(pago.transaction_amount),
+            monedaPagada: pago.currency_id || "ARS",
             urlTienda
           });
 
@@ -132,7 +146,7 @@ module.exports = async (req, res) => {
     return res.status(200).json({ ok: true });
   } catch (err) {
     console.error("[Webhook MP Error]", err);
-    return res.status(200).json({ ok: false, error: err.message });
+    return res.status(200).json({ ok: false, error: "Error procesando notificación." });
   }
 };
 

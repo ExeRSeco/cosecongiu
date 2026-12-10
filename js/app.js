@@ -85,7 +85,17 @@ function generarCodigoPedido(prefijo = "ORD") {
 function esUrlSegura(url) {
   if (!url || typeof url !== "string") return false;
   const u = url.trim().toLowerCase();
-  return u.startsWith("https://") || u.startsWith("http://") || u.startsWith("data:image/") || u.startsWith("data:application/pdf") || u.startsWith("blob:");
+  return (
+    u.startsWith("https://") ||
+    u.startsWith("http://") ||
+    u.startsWith("blob:") ||
+    u.startsWith("data:image/jpeg") ||
+    u.startsWith("data:image/jpg") ||
+    u.startsWith("data:image/png") ||
+    u.startsWith("data:image/webp") ||
+    u.startsWith("data:image/gif") ||
+    u.startsWith("data:application/pdf")
+  );
 }
 
 /**
@@ -1213,10 +1223,19 @@ async function manejarSeleccionComprobante(input) {
   const file = input && input.files && input.files[0];
   if (!file) return;
 
-  // Límite amplio de 15 MB para permitir fotos en alta resolución de smartphones
+  // Límite amplio de 15 MB y whitelist estricta de formatos seguros (prohibido SVG/HTML)
   const maxBytes = 15 * 1024 * 1024;
   if (file.size > maxBytes) {
     mostrarToast("El archivo supera el límite de 15 MB. Por favor elige uno más liviano.");
+    input.value = "";
+    return;
+  }
+
+  const extPermitidas = ["jpg", "jpeg", "png", "webp", "pdf"];
+  const extArchivo = (file.name.split(".").pop() || "").toLowerCase();
+  const mimesPermitidos = ["image/jpeg", "image/jpg", "image/png", "image/webp", "application/pdf"];
+  if (!extPermitidas.includes(extArchivo) || (file.type && !mimesPermitidos.includes(file.type.toLowerCase()))) {
+    mostrarToast("Formato no permitido. Solo aceptamos imágenes JPG, PNG, WEBP o PDF.", "warning");
     input.value = "";
     return;
   }
@@ -1226,8 +1245,8 @@ async function manejarSeleccionComprobante(input) {
   const previaNombre = document.getElementById("previa-nombre");
   const previaTamano = document.getElementById("previa-tamano");
 
-  // Si es imagen (JPG, PNG, WEBP), la optimizamos en el navegador para no saturar almacenamiento
-  if (file.type && file.type.startsWith("image/")) {
+  // Si es imagen raster válida (JPG, PNG, WEBP), la optimizamos en el navegador para no saturar almacenamiento
+  if (file.type && file.type.startsWith("image/") && file.type !== "image/svg+xml") {
     mostrarToast("Optimizando comprobante...");
     const opt = await optimizarImagen(file, 1200, 0.82);
     archivoComprobanteSeleccionado = opt.file;
@@ -1507,10 +1526,10 @@ async function inicializarAuthAdmin() {
 
 function obtenerInfoAdminSesion() {
   try {
-    const raw = sessionStorage.getItem(STORAGE_ADMIN_AUTH) || localStorage.getItem(STORAGE_ADMIN_AUTH);
+    const raw = sessionStorage.getItem(STORAGE_ADMIN_AUTH);
     if (!raw) return null;
     const datos = JSON.parse(raw);
-    return Boolean(datos && datos.logueado) ? datos : null;
+    return Boolean(datos && datos.logueado && datos.metodo === "supabase") ? datos : null;
   } catch (error) {
     return null;
   }
@@ -1529,12 +1548,40 @@ function guardarSesionAdmin(datos = {}) {
   };
 
   sessionStorage.setItem(STORAGE_ADMIN_AUTH, JSON.stringify(payload));
-  localStorage.setItem(STORAGE_ADMIN_AUTH, JSON.stringify(payload));
+  // Asegurar que no queden credenciales de sesión persistentes en localStorage
+  localStorage.removeItem(STORAGE_ADMIN_AUTH);
 }
 
 function borrarSesionAdmin() {
   sessionStorage.removeItem(STORAGE_ADMIN_AUTH);
   localStorage.removeItem(STORAGE_ADMIN_AUTH);
+}
+
+/**
+ * Valida en segundo plano que la sesión real de Supabase Auth y la aprobación sigan activas
+ * al abrir la vista de Administración (mitiga manipulación local de sessionStorage).
+ */
+async function verificarSesionAdminRealAsync() {
+  if (typeof estaSupabaseConfigurado !== "function" || !estaSupabaseConfigurado()) return;
+  if (typeof supabaseObtenerSesion !== "function") return;
+  try {
+    const sesion = await supabaseObtenerSesion();
+    if (!sesion || !sesion.user) {
+      borrarSesionAdmin();
+      actualizarUIAdminSesion();
+      const viewAdmin = document.getElementById("view-admin");
+      if (viewAdmin && viewAdmin.style.display !== "none") {
+        cambiarVista("admin");
+      }
+      return;
+    }
+    if (typeof supabaseVerificarAdminAprobado === "function") {
+      const check = await supabaseVerificarAdminAprobado(sesion.user.email);
+      if (check && check.verificado && !check.aprobado) {
+        await cerrarSesionAdmin();
+      }
+    }
+  } catch (e) {}
 }
 
 function actualizarUIAdminSesion() {
@@ -1813,6 +1860,7 @@ function cambiarVista(vista) {
       document.getElementById("view-admin").style.display = "block";
       actualizarUIAdminSesion();
       renderAdmin();
+      verificarSesionAdminRealAsync();
     } else if (document.getElementById("view-admin-login")) {
       document.getElementById("view-admin-login").style.display = "block";
       mostrarErrorLoginAdmin("");
@@ -2698,17 +2746,43 @@ async function confirmarPedido() {
   guardarPedidosEnStorage();
 
   // Sincronización en la nube con Supabase si está configurado
-  if (typeof estaSupabaseConfigurado === "function" && estaSupabaseConfigurado()) {
+  const supabaseActivo = typeof estaSupabaseConfigurado === "function" && estaSupabaseConfigurado();
+  let guardadoNube = true;
+  if (supabaseActivo) {
+    guardadoNube = false;
     try {
-      await supabaseCrearPedido(nuevoPedido);
+      guardadoNube = Boolean(await supabaseCrearPedido(nuevoPedido));
       guardarPedidosEnStorage();
     } catch (err) {
       console.warn("[Supabase] No se pudo guardar pedido en la nube:", err);
+      guardadoNube = false;
     }
   }
 
   // Si eligió Mercado Pago sin ingresar comprobante manual, iniciamos el Checkout Pro oficial
   if (esMercadoPago && !numeroOperacion && !archivoComprobanteSeleccionado) {
+    const revertirOrdenLocalFallida = () => {
+      pedidos = pedidos.filter(p => p.codigo !== nuevoPedido.codigo);
+      guardarPedidosEnStorage();
+    };
+    const esEntornoLocalSinApi =
+      typeof window !== "undefined" &&
+      (window.location.protocol === "file:" || !supabaseActivo);
+
+    if (supabaseActivo && !guardadoNube) {
+      revertirOrdenLocalFallida();
+      mostrarToast("No se pudo registrar tu pedido antes de ir a Mercado Pago. Por favor intenta nuevamente.", "error", 5000);
+      if (typeof mostrarAlerta === "function") {
+        mostrarAlerta({
+          titulo: "No se pudo iniciar el pago",
+          mensaje: "No pudimos guardar tu orden en la base de datos antes de conectarte con Mercado Pago.\n\nTu carrito sigue intacto para que intentes nuevamente.",
+          variante: "warning",
+          icono: "alert-triangle"
+        });
+      }
+      return;
+    }
+
     const btnConfirmar = document.getElementById("btn-confirmar-checkout");
     const textoOriginal = btnConfirmar ? btnConfirmar.innerHTML : "";
     if (btnConfirmar) {
@@ -2717,6 +2791,7 @@ async function confirmarPedido() {
       actualizarIconosLucide();
     }
 
+    let mensajeErrorMp = null;
     try {
       mostrarToast("Conectando con pasarela segura de Mercado Pago...");
       const resPref = await fetch("/api/crear-preferencia", {
@@ -2731,21 +2806,50 @@ async function confirmarPedido() {
 
       if (resPref.ok) {
         const dataPref = await resPref.json();
-        if (dataPref.init_point) {
+        if (dataPref && dataPref.init_point) {
           sessionStorage.setItem("cose_mp_pending_order", nuevoPedido.codigo);
           // Redirigir directamente a la pantalla oficial de Mercado Pago
           window.location.href = dataPref.init_point;
           return;
         }
+        mensajeErrorMp = "Mercado Pago no devolvió el enlace de pago. Por favor intenta nuevamente.";
+      } else {
+        const es404Localhost = resPref.status === 404 &&
+          (window.location.hostname === "localhost" || window.location.hostname === "127.0.0.1");
+        if (!es404Localhost && !esEntornoLocalSinApi) {
+          const errPref = await resPref.json().catch(() => ({}));
+          mensajeErrorMp = errPref.error || `No se pudo iniciar Mercado Pago (HTTP ${resPref.status}). Por favor intenta nuevamente.`;
+        } else {
+          console.warn("[Mercado Pago] API serverless no disponible en servidor estático local (fallback local activo).");
+        }
       }
     } catch (ePref) {
-      console.warn("[Mercado Pago] No se pudo conectar con /api/crear-preferencia (fallback local activo):", ePref);
+      if (esEntornoLocalSinApi) {
+        console.warn("[Mercado Pago] No se pudo conectar con /api/crear-preferencia (fallback local activo):", ePref);
+      } else {
+        console.warn("[Mercado Pago] Error conectando con /api/crear-preferencia:", ePref);
+        mensajeErrorMp = "No se pudo conectar con Mercado Pago. Verificá tu conexión e intenta nuevamente.";
+      }
     } finally {
       if (btnConfirmar) {
         btnConfirmar.disabled = false;
         btnConfirmar.innerHTML = textoOriginal;
         actualizarIconosLucide();
       }
+    }
+
+    if (mensajeErrorMp) {
+      revertirOrdenLocalFallida();
+      mostrarToast(mensajeErrorMp, "error", 5000);
+      if (typeof mostrarAlerta === "function") {
+        mostrarAlerta({
+          titulo: "Error al abrir Mercado Pago",
+          mensaje: `${mensajeErrorMp}\n\nTu carrito permanece guardado para que puedas reintentar o elegir Transferencia Bancaria.`,
+          variante: "danger",
+          icono: "alert-circle"
+        });
+      }
+      return;
     }
   }
 
@@ -3311,13 +3415,17 @@ function renderizarPreviewImagenesAdmin() {
   }
 
   grid.style.display = "grid";
-  grid.innerHTML = imagenesAdminSeleccionadas.map((item, idx) => `
+  grid.innerHTML = imagenesAdminSeleccionadas.map((item, idx) => {
+    const srcFoto = item.dataUrl || item.urlStorage || "";
+    const srcSegura = esUrlSegura(srcFoto) ? escaparHTML(srcFoto) : "";
+    return `
     <div class="admin-image-preview-item">
-      <img src="${item.dataUrl || item.urlStorage}" alt="Foto ${idx + 1}">
+      ${srcSegura ? `<img src="${srcSegura}" alt="Foto ${idx + 1}">` : ""}
       ${idx === 0 ? '<span class="admin-image-cover-badge">Portada</span>' : ''}
       <button type="button" class="admin-image-preview-remove" onclick="quitarImagenPreview(${idx})" title="Eliminar foto">×</button>
     </div>
-  `).join("");
+  `;
+  }).join("");
 }
 
 function toggleCampoPromo() {
@@ -3965,7 +4073,7 @@ function renderPedidosAdmin() {
       pendiente: '<span class="badge-estado pendiente"><i data-lucide="clock" class="badge-icon"></i> Pendiente</span>',
       completada: '<span class="badge-estado completada"><i data-lucide="check-circle-2" class="badge-icon"></i> Completada</span>',
       cancelada: '<span class="badge-estado cancelada"><i data-lucide="x-circle" class="badge-icon"></i> Cancelada</span>'
-    }[pedido.estado] || `<span class="badge-estado">${pedido.estado}</span>`;
+    }[pedido.estado] || `<span class="badge-estado">${escaparHTML(pedido.estado)}</span>`;
 
     // Botones de acción según el estado actual del pedido
     let accionesHtml = "";
@@ -4034,12 +4142,12 @@ function renderPedidosAdmin() {
     return `
       <div class="order-expandable-card ${pedido.estado}" id="order-card-${pedido.id}">
         <!-- Cabecera de la tarjeta: siempre visible y clicable -->
-        <div class="order-card-header" onclick="toggleDetallePedido(${pedido.id})" title="Haz clic para desplegar u ocultar detalles">
+        <div class="order-card-header" onclick="toggleDetallePedido(${Number(pedido.id) || 0})" title="Haz clic para desplegar u ocultar detalles">
           <div class="order-card-meta">
-            <span class="order-code-badge">${pedido.codigo || ('#' + pedido.id.toString().slice(-4))}</span>
+            <span class="order-code-badge">${escaparHTML(pedido.codigo || ('#' + String(pedido.id).slice(-4)))}</span>
             ${metodoBadge}
             <span class="order-card-buyer">${escaparHTML(pedido.cliente.nombre)}</span>
-            <span class="order-card-date"><i data-lucide="calendar" class="ui-icon"></i> ${pedido.fecha}</span>
+            <span class="order-card-date"><i data-lucide="calendar" class="ui-icon"></i> ${escaparHTML(pedido.fecha)}</span>
             ${pedido.numeroOperacion ? `<span class="badge-op-num" title="${esPaypal ? 'ID Transacción PayPal' : (esMp ? 'N° Operación Mercado Pago' : 'N° de Operación Bancaria')}">${esPaypal ? 'ID' : (esMp ? 'MP' : 'Op')}: ${escaparHTML(pedido.numeroOperacion)}</span>` : ''}
             ${pedido.comprobanteUrl ? `<span class="badge-comprobante-pill" title="Comprobante de pago adjuntado"><i data-lucide="file-check" class="badge-icon"></i> Comprobante</span>` : ''}
           </div>
@@ -4204,18 +4312,27 @@ async function verComprobanteModal(url, codigo, numOperacion, clienteNombre, tot
     `;
   }
 
+  const totalTexto = String(total || "");
+  const totalSeguroHtml = (totalTexto.startsWith("$") || totalTexto.toUpperCase().startsWith("USD"))
+    ? escaparHTML(totalTexto)
+    : `$${escaparHTML(totalTexto)}`;
+
   contenedorBody.innerHTML = `
     <div class="visor-meta-bar">
       <div><strong>Comprador:</strong> ${escaparHTML(clienteNombre || '')}</div>
-      <div><strong>Total:</strong> $${total}</div>
+      <div><strong>Total:</strong> ${totalSeguroHtml}</div>
       <div><strong>N° Operación:</strong> ${numOperacion ? `<span style="font-family: monospace; font-weight: 700; color: var(--primary-dark);">${escaparHTML(numOperacion)}</span>` : '<span style="color: var(--text-muted);">No especificado</span>'}</div>
     </div>
     ${visorHtml}
   `;
 
   if (btnEnlace) {
-    btnEnlace.href = urlSegura;
-    btnEnlace.style.display = "inline-flex";
+    if (urlSegura && !urlSegura.toLowerCase().startsWith("data:application/pdf")) {
+      btnEnlace.href = urlSegura;
+      btnEnlace.style.display = "inline-flex";
+    } else {
+      btnEnlace.style.display = "none";
+    }
   }
 
   modal.style.display = "flex";
@@ -4885,9 +5002,10 @@ function abrirModalMoldeGratis(productoId) {
   if (inEmail) inEmail.value = "";
 
   if (preview) {
+    const imgGratisSegura = (producto.imagen && esUrlSegura(producto.imagen)) ? escaparHTML(producto.imagen) : "";
     preview.innerHTML = `
-      ${producto.imagen ? `
-        <img src="${producto.imagen}" alt="${escaparHTML(producto.nombre)}" style="width: 58px; height: 58px; object-fit: cover; border-radius: 8px; border: 1px solid var(--border);">
+      ${imgGratisSegura ? `
+        <img src="${imgGratisSegura}" alt="${escaparHTML(producto.nombre)}" style="width: 58px; height: 58px; object-fit: cover; border-radius: 8px; border: 1px solid var(--border);">
       ` : `
         <div style="width: 55px; height: 55px; border-radius: 8px; background: #dcfce7; display: flex; align-items: center; justify-content: center; color: #15803d; flex-shrink: 0;">
           ${renderIconoMolde(producto.icono || 'gift')}

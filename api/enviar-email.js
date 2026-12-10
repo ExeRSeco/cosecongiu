@@ -3,19 +3,111 @@
 
 const IP_RATE_LIMIT = new Map();
 const RATE_LIMIT_WINDOW_MS = 60 * 1000; // 1 minuto
-const MAX_REQUESTS_PER_WINDOW = 10; // Máximo 10 emails por IP por minuto
+const URL_TIENDA_OFICIAL = "https://cosecongiu.vercel.app";
 
-function verificarRateLimit(ip) {
+function obtenerIpCliente(req) {
+  const forwarded = req && req.headers ? req.headers["x-forwarded-for"] : "";
+  if (forwarded && typeof forwarded === "string") {
+    return forwarded.split(",")[0].trim();
+  }
+  return (req && req.socket && req.socket.remoteAddress) || "ip-desconocida";
+}
+
+function verificarRateLimit(ip, maxRequests = 10, ambito = "email") {
   if (!ip || ip === "ip-desconocida") return true;
   const ahora = Date.now();
-  const registro = IP_RATE_LIMIT.get(ip) || [];
+  const clave = `${ambito}:${ip}`;
+
+  // Limpieza defensiva para evitar crecimiento ilimitado en memoria
+  if (IP_RATE_LIMIT.size > 1000) {
+    for (const [k, tiempos] of IP_RATE_LIMIT.entries()) {
+      const vigentes = tiempos.filter(t => ahora - t < RATE_LIMIT_WINDOW_MS);
+      if (vigentes.length === 0) IP_RATE_LIMIT.delete(k);
+      else IP_RATE_LIMIT.set(k, vigentes);
+    }
+  }
+
+  const registro = IP_RATE_LIMIT.get(clave) || [];
   const recientes = registro.filter(t => ahora - t < RATE_LIMIT_WINDOW_MS);
-  if (recientes.length >= MAX_REQUESTS_PER_WINDOW) {
+  if (recientes.length >= maxRequests) {
     return false;
   }
   recientes.push(ahora);
-  IP_RATE_LIMIT.set(ip, recientes);
+  IP_RATE_LIMIT.set(clave, recientes);
   return true;
+}
+
+function verificarRateLimitIp(req, maxRequests = 20, ambito = "api") {
+  return verificarRateLimit(obtenerIpCliente(req), maxRequests, ambito);
+}
+
+function esHostTiendaPermitido(hostname) {
+  if (!hostname || typeof hostname !== "string") return false;
+  const h = hostname.trim().toLowerCase().replace(/:\d+$/, "");
+  if (
+    h === "cosecongiu.vercel.app" ||
+    h === "cosecongiu.com" ||
+    h === "www.cosecongiu.com" ||
+    h === "localhost" ||
+    h === "127.0.0.1"
+  ) {
+    return true;
+  }
+  return /^cosecongiu(-[a-z0-9-]+)?\.vercel\.app$/.test(h);
+}
+
+/**
+ * Valida y normaliza la URL base de la tienda contra una lista blanca estricta (previene Host Header Injection y Open Redirect)
+ */
+function obtenerUrlTiendaSegura(req, urlCand = "") {
+  const candidatos = [];
+  if (urlCand && typeof urlCand === "string") candidatos.push(urlCand.trim());
+  if (process.env.SITE_URL) candidatos.push(process.env.SITE_URL.trim());
+  if (req && req.headers) {
+    if (req.headers.origin) candidatos.push(String(req.headers.origin).trim());
+    const host = req.headers["x-forwarded-host"] || req.headers.host;
+    if (host) {
+      const hostLimpio = String(host).split(",")[0].trim();
+      const hostnameSolo = hostLimpio.replace(/:\d+$/, "").toLowerCase();
+      const proto = (hostnameSolo === "localhost" || hostnameSolo === "127.0.0.1") ? "http" : "https";
+      candidatos.push(`${proto}://${hostLimpio}`);
+    }
+  }
+
+  for (const cand of candidatos) {
+    try {
+      const parsed = new URL(cand);
+      if ((parsed.protocol === "https:" || parsed.protocol === "http:") && esHostTiendaPermitido(parsed.hostname)) {
+        if ((parsed.hostname === "localhost" || parsed.hostname === "127.0.0.1") || parsed.protocol === "https:") {
+          return parsed.origin;
+        }
+      }
+    } catch (e) {}
+  }
+
+  return URL_TIENDA_OFICIAL;
+}
+
+/**
+ * Aplica cabeceras CORS restringidas únicamente a orígenes autorizados de la tienda
+ */
+function aplicarCorsSeguro(req, res, metodos = "GET,POST,OPTIONS") {
+  const origin = req && req.headers ? req.headers.origin : "";
+  if (origin && typeof origin === "string") {
+    try {
+      const parsed = new URL(origin);
+      if (esHostTiendaPermitido(parsed.hostname) && (parsed.protocol === "https:" || parsed.hostname === "localhost" || parsed.hostname === "127.0.0.1")) {
+        res.setHeader("Access-Control-Allow-Origin", parsed.origin);
+        res.setHeader("Access-Control-Allow-Credentials", "true");
+        res.setHeader("Vary", "Origin");
+      }
+    } catch (e) {}
+  }
+  res.setHeader("Access-Control-Allow-Methods", metodos);
+  res.setHeader(
+    "Access-Control-Allow-Headers",
+    "Authorization, X-CSRF-Token, X-Requested-With, Accept, Accept-Version, Content-Length, Content-MD5, Content-Type, Date, X-Api-Version"
+  );
 }
 
 let nodemailer = null;
@@ -38,9 +130,12 @@ function escaparHtmlEmail(str) {
 function urlSegura(url) {
   if (!url || typeof url !== "string") return "";
   const trim = url.trim();
-  if (trim.startsWith("https://") || trim.startsWith("http://")) {
-    return trim;
-  }
+  try {
+    const parsed = new URL(trim);
+    if (parsed.protocol === "https:" || parsed.protocol === "http:") {
+      return trim;
+    }
+  } catch (e) {}
   return "";
 }
 
@@ -269,12 +364,14 @@ async function verificarAdminJwt(supabaseUrl, supabaseKey, authHeader) {
     const user = await userRes.json();
     if (!user || !user.email) return false;
 
+    // Usar el propio token JWT del admin si no hay service role key para cumplir RLS
+    const tokenConsulta = process.env.SUPABASE_SERVICE_ROLE_KEY ? `Bearer ${supabaseKey}` : authHeader;
     const adminRes = await fetch(
       `${baseUrl}/rest/v1/administradores?aprobado=eq.true&email=eq.${encodeURIComponent(user.email.toLowerCase())}&select=id,email`,
       {
         headers: {
           "apikey": supabaseKey,
-          "Authorization": `Bearer ${supabaseKey}`
+          "Authorization": tokenConsulta
         }
       }
     );
@@ -516,14 +613,8 @@ async function enviarCorreoPedidoServer({
 }
 
 const handler = async (req, res) => {
-  // Cabeceras CORS
-  res.setHeader("Access-Control-Allow-Credentials", "true");
-  res.setHeader("Access-Control-Allow-Origin", "*");
-  res.setHeader("Access-Control-Allow-Methods", "GET,OPTIONS,POST");
-  res.setHeader(
-    "Access-Control-Allow-Headers",
-    "Authorization, X-CSRF-Token, X-Requested-With, Accept, Accept-Version, Content-Length, Content-MD5, Content-Type, Date, X-Api-Version"
-  );
+  // Cabeceras CORS seguras restringidas a los dominios de la tienda
+  aplicarCorsSeguro(req, res, "GET,OPTIONS,POST");
 
   if (req.method === "OPTIONS") {
     res.status(200).end();
@@ -535,9 +626,7 @@ const handler = async (req, res) => {
   }
 
   // Rate Limiting anti-abuso (máximo 10 correos por IP por minuto)
-  const forwarded = req.headers["x-forwarded-for"];
-  const clientIp = forwarded ? forwarded.split(",")[0].trim() : (req.socket?.remoteAddress || "ip-desconocida");
-  if (!verificarRateLimit(clientIp)) {
+  if (!verificarRateLimitIp(req, 10, "enviar-email")) {
     return res.status(429).json({ error: "Demasiadas solicitudes de envío. Por favor espera un momento." });
   }
 
@@ -564,38 +653,74 @@ const handler = async (req, res) => {
       if (!items || !Array.isArray(items) || items.length === 0) {
         return res.status(400).json({ error: "Debes seleccionar al menos un molde para enviar." });
       }
-    } else if (supabaseUrl && supabaseKey) {
-      // Verificación defensiva contra base de datos para prevenir uso indebido como spam relay
+    } else if (!esAdminVerificado) {
+      // Verificación ESTRICTA contra base de datos para prevenir uso como spam relay
+      if (!supabaseUrl || !supabaseKey) {
+        return res.status(503).json({ error: "No se pudo verificar el pedido en el servidor." });
+      }
+
       try {
         const baseUrl = supabaseUrl.replace(/\/+$/, "");
-        const resPed = await fetch(`${baseUrl}/rest/v1/pedidos?codigo=eq.${encodeURIComponent(codigoPedido)}&select=id,estado,cliente_email,metodo_pago`, {
-          headers: {
-            "apikey": supabaseKey,
-            "Authorization": `Bearer ${supabaseKey}`
+        let pedidoVerificado = null;
+
+        if (process.env.SUPABASE_SERVICE_ROLE_KEY) {
+          const resPed = await fetch(`${baseUrl}/rest/v1/pedidos?codigo=eq.${encodeURIComponent(codigoPedido)}&select=id,estado,cliente_email,metodo_pago`, {
+            headers: {
+              "apikey": supabaseKey,
+              "Authorization": `Bearer ${supabaseKey}`
+            }
+          });
+          if (!resPed.ok) {
+            console.warn(`[Envio Email] Consulta a pedidos rechazada (HTTP ${resPed.status}).`);
+            return res.status(403).json({ error: "No fue posible validar el pedido en la base de datos." });
           }
-        });
-        if (resPed.ok) {
           const pedidosDb = await resPed.json();
           if (!pedidosDb || pedidosDb.length === 0) {
-            console.warn(`[Envio Email] Intento de envío para pedido inexistente: ${codigoPedido}`);
             return res.status(404).json({ error: "El pedido especificado no existe en la base de datos." });
           }
-          const p = pedidosDb[0];
-          if (!esAdminVerificado && p.cliente_email && p.cliente_email.toLowerCase() !== destinatario) {
-            console.warn(`[Envio Email] Discrepancia de correo en pedido ${codigoPedido}: ${p.cliente_email} vs ${destinatario}`);
-            return res.status(403).json({ error: "El correo del destinatario no coincide con el registrado en el pedido." });
+          pedidoVerificado = pedidosDb[0];
+        } else {
+          // Respaldo seguro usando RPC SECURITY DEFINER si falta SERVICE_ROLE_KEY
+          const resRpc = await fetch(`${baseUrl}/rest/v1/rpc/obtener_descargas_pedido`, {
+            method: "POST",
+            headers: {
+              "Content-Type": "application/json",
+              "apikey": supabaseKey,
+              "Authorization": `Bearer ${supabaseKey}`
+            },
+            body: JSON.stringify({
+              p_codigo: String(codigoPedido),
+              p_email: destinatario
+            })
+          });
+          if (!resRpc.ok) {
+            return res.status(403).json({ error: "No fue posible validar el pedido en la base de datos." });
           }
-          if (!esAdminVerificado && p.estado !== "completada" && p.metodo_pago !== "gratuito") {
-            console.warn(`[Envio Email] Intento de envío para pedido no completado: ${codigoPedido} (${p.estado})`);
-            return res.status(403).json({ error: "El pedido aún no está aprobado para envío de archivos." });
+          const rpcData = await resRpc.json();
+          if (!rpcData || !rpcData.encontrado) {
+            return res.status(404).json({ error: "No se encontró un pedido válido con ese código y correo." });
           }
+          pedidoVerificado = {
+            estado: rpcData.estado,
+            cliente_email: destinatario,
+            metodo_pago: rpcData.metodo_pago
+          };
+        }
+
+        if (pedidoVerificado.cliente_email && pedidoVerificado.cliente_email.toLowerCase() !== destinatario) {
+          return res.status(403).json({ error: "El correo del destinatario no coincide con el registrado en el pedido." });
+        }
+        if (pedidoVerificado.estado !== "completada" && pedidoVerificado.metodo_pago !== "gratuito") {
+          return res.status(403).json({ error: "El pedido aún no está aprobado para envío de archivos." });
         }
       } catch (errSupabase) {
-        console.warn("[Envio Email] No se pudo verificar pedido en Supabase (continuando):", errSupabase.message);
+        console.error("[Envio Email] Error verificando pedido en Supabase:", errSupabase.message);
+        return res.status(503).json({ error: "Error temporal validando el pedido en el servidor." });
       }
     }
 
     const codigoFinal = codigoPedido || `ENV-MANUAL-${Date.now().toString(36).toUpperCase()}`;
+    const urlTiendaSegura = obtenerUrlTiendaSegura(req, urlTienda);
     const resultado = await enviarCorreoPedidoServer({
       supabaseUrl,
       supabaseKey,
@@ -604,7 +729,7 @@ const handler = async (req, res) => {
       items: items || [],
       metodoPago: modoManualAdmin ? (codigoPedido && String(codigoPedido).startsWith("ORD-") ? (metodoPago || "mercadopago") : "manual") : (metodoPago || "mercadopago"),
       total: total || 0,
-      urlTienda: urlTienda || (req.headers && req.headers.origin) || "https://cosecongiu.vercel.app"
+      urlTienda: urlTiendaSegura
     });
 
     return res.status(200).json(resultado);
@@ -612,8 +737,7 @@ const handler = async (req, res) => {
   } catch (error) {
     console.error("[Envio Email Error]:", error);
     return res.status(500).json({
-      error: "Error al enviar el correo electrónico.",
-      detalle: error.message
+      error: "Error al enviar el correo electrónico."
     });
   }
 };
@@ -627,6 +751,8 @@ async function procesarAprobacionMercadoPagoServer({
   supabaseKey,
   codigoPedido,
   numeroOperacion = null,
+  montoPagado = null,
+  monedaPagada = "ARS",
   urlTienda = "https://cosecongiu.vercel.app"
 }) {
   if (!supabaseUrl || !supabaseKey || !codigoPedido) {
@@ -635,6 +761,46 @@ async function procesarAprobacionMercadoPagoServer({
 
   const baseUrl = supabaseUrl.replace(/\/+$/, "");
   let actualizado = false;
+
+  // 0. Validación estricta del monto abonado contra el total oficial del pedido en Supabase
+  try {
+    const checkMontosRes = await fetch(
+      `${baseUrl}/rest/v1/pedidos?codigo=eq.${encodeURIComponent(codigoPedido)}&select=id,total,moneda,estado`,
+      {
+        headers: {
+          "apikey": supabaseKey,
+          "Authorization": `Bearer ${supabaseKey}`
+        }
+      }
+    );
+    if (!checkMontosRes.ok) {
+      if (process.env.SUPABASE_SERVICE_ROLE_KEY) {
+        return { actualizado: false, emailEnviado: false, errorMonto: true, motivo: "No se pudo consultar el pedido para validar su monto." };
+      }
+    } else {
+      const filas = await checkMontosRes.json();
+      if (!Array.isArray(filas) || filas.length === 0) {
+        return { actualizado: false, emailEnviado: false, errorMonto: true, motivo: "El pedido especificado no existe en la base de datos." };
+      }
+      const pedidoReal = filas[0];
+      const totalEsperado = Math.round(Number(pedidoReal.total || 0));
+      if (monedaPagada && String(monedaPagada).toUpperCase() !== String(pedidoReal.moneda || "ARS").toUpperCase()) {
+        console.warn(`[Seguridad MP] Moneda inválida para ${codigoPedido}: MP=${monedaPagada} vs BD=${pedidoReal.moneda}`);
+        return { actualizado: false, emailEnviado: false, errorMonto: true, motivo: "La moneda del pago no coincide con el pedido." };
+      }
+      if (typeof montoPagado === "number" && !isNaN(montoPagado) && totalEsperado > 0) {
+        if (Math.round(montoPagado) < totalEsperado - 1) {
+          console.warn(`[Seguridad MP] Alerta de pago parcial/manipulado en ${codigoPedido}: pagado=${montoPagado}, esperado=${totalEsperado}`);
+          return { actualizado: false, emailEnviado: false, errorMonto: true, motivo: "El monto abonado en Mercado Pago no cubre el total del pedido." };
+        }
+      }
+    }
+  } catch (errMonto) {
+    console.warn("[Seguridad MP] No se pudo verificar monto contra Supabase:", errMonto.message);
+    if (process.env.SUPABASE_SERVICE_ROLE_KEY) {
+      return { actualizado: false, emailEnviado: false, errorMonto: true, motivo: "Error de red al validar el monto del pedido." };
+    }
+  }
 
   // 1. Marcar como completada vía RPC segura o PATCH directo
   try {
@@ -792,3 +958,7 @@ module.exports.enviarCorreoPedidoServer = enviarCorreoPedidoServer;
 module.exports.procesarAprobacionMercadoPagoServer = procesarAprobacionMercadoPagoServer;
 module.exports.enriquecerItemsDesdeSupabase = enriquecerItemsDesdeSupabase;
 module.exports.firmarRutaStorage = firmarRutaStorage;
+module.exports.obtenerUrlTiendaSegura = obtenerUrlTiendaSegura;
+module.exports.aplicarCorsSeguro = aplicarCorsSeguro;
+module.exports.verificarRateLimitIp = verificarRateLimitIp;
+module.exports.esHostTiendaPermitido = esHostTiendaPermitido;

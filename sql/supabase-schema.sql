@@ -190,13 +190,19 @@ GRANT SELECT (id, nombre, descripcion, categoria, icono, precio, en_promo, preci
 GRANT SELECT ON public.productos TO authenticated, service_role;
 
 -- B) POLÍTICAS PARA PEDIDOS:
--- Clientes pueden registrar pedidos al completar el checkout (admite pedidos normales o moldes gratuitos con total = 0)
+-- Clientes anónimos solo pueden insertar pedidos en estado 'pendiente' (nunca 'gratuito' ni 'completada' directo).
+-- Los moldes gratuitos con entrega inmediata deben registrarse exclusivamente a través de la RPC segura 'registrar_pedido_checkout'.
 DROP POLICY IF EXISTS "Clientes pueden registrar pedidos desde checkout" ON public.pedidos;
 CREATE POLICY "Clientes pueden registrar pedidos desde checkout"
   ON public.pedidos FOR INSERT
   WITH CHECK (
-    (metodo_pago = 'gratuito' AND total = 0) OR
-    (estado = 'pendiente' AND archivos_enviados = false AND total >= 0)
+    (auth.role() = 'authenticated' AND public.es_admin_aprobado()) OR
+    (
+      metodo_pago IN ('mercadopago', 'transferencia', 'paypal') AND
+      estado = 'pendiente' AND
+      archivos_enviados = false AND
+      total > 0
+    )
   );
 
 -- Eliminada la consulta pública abierta: La privacidad de clientes (PII) está protegida.
@@ -215,13 +221,22 @@ GRANT INSERT ON public.pedidos TO anon;
 GRANT ALL ON public.pedidos TO authenticated, service_role;
 
 -- C) POLÍTICAS PARA PEDIDO_ITEMS:
--- Clientes pueden registrar ítems comprados desde el checkout con validación de montos
+-- Visitantes anónimos solo pueden adjuntar ítems válidos a pedidos 'pendiente' recién creados (nunca a pedidos completados)
 DROP POLICY IF EXISTS "Inserción de ítems de pedido desde checkout" ON public.pedido_items;
 CREATE POLICY "Inserción de ítems de pedido desde checkout"
   ON public.pedido_items FOR INSERT
   WITH CHECK (
-    precio >= 0 AND
-    cantidad > 0
+    (auth.role() = 'authenticated' AND public.es_admin_aprobado()) OR
+    (
+      precio > 0 AND
+      cantidad > 0 AND
+      EXISTS (
+        SELECT 1 FROM public.pedidos ped
+        WHERE ped.id = pedido_id
+          AND ped.estado = 'pendiente'
+          AND ped.created_at > NOW() - INTERVAL '15 minutes'
+      )
+    )
   );
 
 DROP POLICY IF EXISTS "Lectura de items de pedidos" ON public.pedido_items;
@@ -355,19 +370,31 @@ ON CONFLICT (clave) DO UPDATE SET valor = jsonb_set(
 );
 
 -- 11. CONFIGURACIÓN DEL BUCKET DE COMPROBANTES DE TRANSFERENCIA (SUPABASE STORAGE PRIVADO)
-INSERT INTO storage.buckets (id, name, public)
-VALUES ('comprobantes-transferencia', 'comprobantes-transferencia', false)
-ON CONFLICT (id) DO UPDATE SET public = false;
+INSERT INTO storage.buckets (id, name, public, file_size_limit, allowed_mime_types)
+VALUES (
+  'comprobantes-transferencia',
+  'comprobantes-transferencia',
+  false,
+  15728640,
+  ARRAY['image/jpeg', 'image/png', 'image/webp', 'application/pdf']
+)
+ON CONFLICT (id) DO UPDATE SET
+  public = false,
+  file_size_limit = 15728640,
+  allowed_mime_types = ARRAY['image/jpeg', 'image/png', 'image/webp', 'application/pdf'];
 
 DROP POLICY IF EXISTS "Subida de comprobantes desde checkout" ON storage.objects;
 DROP POLICY IF EXISTS "Lectura pública de comprobantes de transferencia" ON storage.objects;
 DROP POLICY IF EXISTS "Lectura de comprobantes solo por admins aprobados" ON storage.objects;
 DROP POLICY IF EXISTS "Gestión de comprobantes por admins aprobados" ON storage.objects;
 
--- Clientes pueden subir comprobantes al confirmar su compra
+-- Clientes pueden subir comprobantes válidos (imágenes raster o PDF) al confirmar su compra
 CREATE POLICY "Subida de comprobantes desde checkout"
   ON storage.objects FOR INSERT
-  WITH CHECK (bucket_id = 'comprobantes-transferencia');
+  WITH CHECK (
+    bucket_id = 'comprobantes-transferencia' AND
+    name ~ '^comp_[0-9]+_[A-Za-z0-9_-]+\.(jpg|jpeg|png|webp|pdf)$'
+  );
 
 -- Lectura confidencial de comprobantes bancarios restringida únicamente a administradores aprobados
 CREATE POLICY "Lectura de comprobantes solo por admins aprobados"
@@ -587,21 +614,100 @@ DECLARE
   v_item JSONB;
   v_estado TEXT;
   v_metodo TEXT;
-  v_total NUMERIC;
+  v_moneda TEXT;
+  v_total_cliente NUMERIC;
+  v_subtotal_ars NUMERIC := 0;
+  v_total_oficial NUMERIC := 0;
+  v_todos_gratuitos BOOLEAN := TRUE;
+  v_tiene_items BOOLEAN := FALSE;
+  v_todos_en_bd BOOLEAN := TRUE;
   v_producto_id BIGINT;
+  v_cantidad INT;
+  v_precio_unit NUMERIC;
   v_prod RECORD;
+  v_prod_detalle RECORD;
+  v_nombre_item TEXT;
+  v_es_item_gratis BOOLEAN;
   v_archivo_url TEXT;
   v_archivo_specs_url TEXT;
   v_link_archivos TEXT;
   v_link_video TEXT;
 BEGIN
-  v_metodo := COALESCE(p_pedido->>'metodo_pago', 'transferencia');
-  v_total := COALESCE((p_pedido->>'total')::numeric, 0);
+  IF p_items IS NULL OR jsonb_array_length(p_items) = 0 THEN
+    RAISE EXCEPTION 'El pedido debe contener al menos un molde.';
+  END IF;
 
-  -- SEGURIDAD: Previene que un usuario malintencionado auto-apruebe un pedido.
-  -- Solo se permite estado 'completada' inicial si es un molde gratuito legítimo (total = 0 y método = 'gratuito').
-  -- Para Mercado Pago, Transferencia o PayPal, el estado inicial SIEMPRE debe ser 'pendiente'.
-  IF v_metodo = 'gratuito' AND v_total = 0 THEN
+  IF COALESCE(TRIM(p_pedido->>'codigo'), '') = '' OR COALESCE(TRIM(p_pedido->>'cliente_email'), '') = '' THEN
+    RAISE EXCEPTION 'Faltan datos obligatorios del pedido (código y correo).';
+  END IF;
+
+  v_metodo := COALESCE(NULLIF(LOWER(TRIM(p_pedido->>'metodo_pago')), ''), 'transferencia');
+  v_moneda := COALESCE(NULLIF(UPPER(TRIM(p_pedido->>'moneda')), ''), 'ARS');
+  v_total_cliente := COALESCE((p_pedido->>'total')::numeric, 0);
+
+  -- Primera pasada: validar cada molde contra public.productos en el servidor (precios y gratuidad reales)
+  FOR v_item IN SELECT * FROM jsonb_array_elements(p_items)
+  LOOP
+    v_tiene_items := TRUE;
+    v_cantidad := GREATEST(COALESCE((v_item->>'cantidad')::integer, 1), 1);
+    v_producto_id := CASE
+      WHEN (v_item->>'producto_id') IS NOT NULL AND (v_item->>'producto_id') ~ '^[0-9]+$'
+        THEN (v_item->>'producto_id')::bigint
+      ELSE NULL
+    END;
+
+    IF v_producto_id IS NULL THEN
+      v_todos_gratuitos := FALSE;
+      v_todos_en_bd := FALSE;
+      CONTINUE;
+    END IF;
+
+    SELECT id, precio, en_promo, precio_promo, es_gratuito
+    INTO v_prod
+    FROM public.productos
+    WHERE id = v_producto_id;
+
+    IF NOT FOUND THEN
+      v_todos_gratuitos := FALSE;
+      v_todos_en_bd := FALSE;
+      CONTINUE;
+    END IF;
+
+    v_es_item_gratis := COALESCE(v_prod.es_gratuito, FALSE) OR COALESCE(v_prod.precio, 0) <= 0;
+    IF NOT v_es_item_gratis THEN
+      v_todos_gratuitos := FALSE;
+      v_precio_unit := CASE
+        WHEN COALESCE(v_prod.en_promo, FALSE) AND COALESCE(v_prod.precio_promo, 0) > 0
+          THEN ROUND(v_prod.precio_promo)
+        ELSE ROUND(v_prod.precio)
+      END;
+    ELSE
+      v_precio_unit := 0;
+    END IF;
+
+    v_subtotal_ars := v_subtotal_ars + (v_precio_unit * v_cantidad);
+  END LOOP;
+
+  -- Determinar total oficial en ARS aplicando 10% OFF solo en transferencia
+  IF v_moneda = 'ARS' AND v_todos_en_bd THEN
+    IF v_metodo = 'transferencia' THEN
+      v_total_oficial := ROUND(v_subtotal_ars * 0.90);
+    ELSIF v_metodo = 'gratuito' AND v_todos_gratuitos THEN
+      v_total_oficial := 0;
+    ELSE
+      v_total_oficial := v_subtotal_ars;
+    END IF;
+  ELSE
+    v_total_oficial := GREATEST(ROUND(v_total_cliente), 0);
+  END IF;
+
+  -- SEGURIDAD CRÍTICA:
+  -- Un pedido SOLO nace en estado 'completada' si es método 'gratuito' Y el 100% de sus ítems
+  -- están marcados realmente en la tabla public.productos como gratuitos (es_gratuito = true o precio = 0).
+  IF v_metodo = 'gratuito' THEN
+    IF NOT v_tiene_items OR NOT v_todos_gratuitos OR NOT v_todos_en_bd OR v_total_oficial > 0 THEN
+      RAISE EXCEPTION 'Acceso denegado: no se puede registrar un pedido gratuito con productos de pago.';
+    END IF;
     v_estado := 'completada';
   ELSE
     v_estado := 'pendiente';
@@ -622,13 +728,13 @@ BEGIN
     comprobante_url,
     numero_operacion
   ) VALUES (
-    p_pedido->>'codigo',
-    p_pedido->>'fecha_texto',
-    p_pedido->>'cliente_nombre',
-    p_pedido->>'cliente_email',
+    TRIM(p_pedido->>'codigo'),
+    COALESCE(p_pedido->>'fecha_texto', ''),
+    COALESCE(p_pedido->>'cliente_nombre', 'Cliente'),
+    LOWER(TRIM(p_pedido->>'cliente_email')),
     COALESCE(p_pedido->>'cliente_telefono', 'No especificado'),
-    v_total,
-    COALESCE(p_pedido->>'moneda', 'ARS'),
+    v_total_oficial,
+    v_moneda,
     v_metodo,
     v_estado,
     FALSE,
@@ -638,65 +744,80 @@ BEGIN
   )
   RETURNING id INTO v_pedido_id;
 
-  IF p_items IS NOT NULL AND jsonb_array_length(p_items) > 0 THEN
-    FOR v_item IN SELECT * FROM jsonb_array_elements(p_items)
-    LOOP
-      v_producto_id := CASE
-        WHEN (v_item->>'producto_id') IS NOT NULL AND (v_item->>'producto_id') ~ '^[0-9]+$'
-          THEN (v_item->>'producto_id')::bigint
-        ELSE NULL
-      END;
+  -- Segunda pasada: insertar cada ítem usando rutas privadas y precios oficiales desde public.productos
+  FOR v_item IN SELECT * FROM jsonb_array_elements(p_items)
+  LOOP
+    v_cantidad := GREATEST(COALESCE((v_item->>'cantidad')::integer, 1), 1);
+    v_producto_id := CASE
+      WHEN (v_item->>'producto_id') IS NOT NULL AND (v_item->>'producto_id') ~ '^[0-9]+$'
+        THEN (v_item->>'producto_id')::bigint
+      ELSE NULL
+    END;
 
-      -- Consultar siempre las rutas oficiales en el servidor para que compras de visitantes anónimos
-      -- (que no reciben columnas privadas en el catálogo público) conserven sus archivos reales.
-      v_archivo_url := NULLIF(v_item->>'archivo_url', '');
-      v_archivo_specs_url := NULLIF(v_item->>'archivo_specs_url', '');
-      v_link_archivos := NULLIF(v_item->>'link_archivos', '');
-      v_link_video := NULLIF(v_item->>'link_video', '');
+    v_archivo_url := NULLIF(v_item->>'archivo_url', '');
+    v_archivo_specs_url := NULLIF(v_item->>'archivo_specs_url', '');
+    v_link_archivos := NULLIF(v_item->>'link_archivos', '');
+    v_link_video := NULLIF(v_item->>'link_video', '');
+    v_nombre_item := COALESCE(NULLIF(TRIM(v_item->>'nombre'), ''), 'Molde Digital');
+    v_precio_unit := COALESCE((v_item->>'precio')::numeric, 0);
 
-      IF v_producto_id IS NOT NULL THEN
-        SELECT archivo_url, archivo_specs_url, link_archivos, link_video
-        INTO v_prod
-        FROM public.productos
-        WHERE id = v_producto_id;
+    IF v_producto_id IS NOT NULL THEN
+      SELECT nombre, precio, en_promo, precio_promo, es_gratuito, archivo_url, archivo_specs_url, link_archivos, link_video
+      INTO v_prod_detalle
+      FROM public.productos
+      WHERE id = v_producto_id;
 
-        IF FOUND THEN
-          v_archivo_url := COALESCE(NULLIF(v_prod.archivo_url, ''), v_archivo_url);
-          v_archivo_specs_url := COALESCE(NULLIF(v_prod.archivo_specs_url, ''), v_archivo_specs_url);
-          v_link_archivos := COALESCE(NULLIF(v_prod.link_archivos, ''), v_archivo_url, v_link_archivos, '');
-          v_link_video := COALESCE(NULLIF(v_prod.link_video, ''), v_link_video, '');
+      IF FOUND THEN
+        v_nombre_item := COALESCE(NULLIF(v_prod_detalle.nombre, ''), v_nombre_item);
+        v_archivo_url := COALESCE(NULLIF(v_prod_detalle.archivo_url, ''), v_archivo_url);
+        v_archivo_specs_url := COALESCE(NULLIF(v_prod_detalle.archivo_specs_url, ''), v_archivo_specs_url);
+        v_link_archivos := COALESCE(NULLIF(v_prod_detalle.link_archivos, ''), v_archivo_url, v_link_archivos, '');
+        v_link_video := COALESCE(NULLIF(v_prod_detalle.link_video, ''), v_link_video, '');
+
+        IF COALESCE(v_prod_detalle.es_gratuito, FALSE) OR COALESCE(v_prod_detalle.precio, 0) <= 0 THEN
+          v_precio_unit := 0;
+        ELSE
+          v_precio_unit := CASE
+            WHEN COALESCE(v_prod_detalle.en_promo, FALSE) AND COALESCE(v_prod_detalle.precio_promo, 0) > 0
+              THEN ROUND(v_prod_detalle.precio_promo)
+            ELSE ROUND(v_prod_detalle.precio)
+          END;
+          IF v_metodo = 'transferencia' THEN
+            v_precio_unit := ROUND(v_precio_unit * 0.90);
+          END IF;
         END IF;
       END IF;
+    END IF;
 
-      INSERT INTO public.pedido_items (
-        pedido_id,
-        producto_id,
-        nombre,
-        precio,
-        cantidad,
-        archivo_url,
-        archivo_specs_url,
-        link_archivos,
-        link_video
-      ) VALUES (
-        v_pedido_id,
-        v_producto_id,
-        v_item->>'nombre',
-        COALESCE((v_item->>'precio')::numeric, 0),
-        COALESCE((v_item->>'cantidad')::integer, 1),
-        v_archivo_url,
-        v_archivo_specs_url,
-        COALESCE(v_link_archivos, v_archivo_url, ''),
-        COALESCE(v_link_video, '')
-      );
-    END LOOP;
-  END IF;
+    INSERT INTO public.pedido_items (
+      pedido_id,
+      producto_id,
+      nombre,
+      precio,
+      cantidad,
+      archivo_url,
+      archivo_specs_url,
+      link_archivos,
+      link_video
+    ) VALUES (
+      v_pedido_id,
+      v_producto_id,
+      v_nombre_item,
+      v_precio_unit,
+      v_cantidad,
+      v_archivo_url,
+      v_archivo_specs_url,
+      COALESCE(v_link_archivos, v_archivo_url, ''),
+      COALESCE(v_link_video, '')
+    );
+  END LOOP;
 
   RETURN jsonb_build_object(
     'exito', true,
     'id', v_pedido_id,
-    'codigo', p_pedido->>'codigo',
-    'estado', v_estado
+    'codigo', TRIM(p_pedido->>'codigo'),
+    'estado', v_estado,
+    'total', v_total_oficial
   );
 EXCEPTION WHEN OTHERS THEN
   RETURN jsonb_build_object(

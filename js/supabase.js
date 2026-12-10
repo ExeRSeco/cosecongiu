@@ -510,9 +510,22 @@ async function supabaseSubirComprobanteTransferencia(archivo, codigoPedido = "pe
   if (!client || !archivo) return null;
 
   try {
+    const maxBytes = 15 * 1024 * 1024;
+    if (archivo.size > maxBytes) {
+      console.warn("[Supabase Storage] Comprobante excede 15 MB.");
+      return null;
+    }
+
+    const extPermitidas = ["jpg", "jpeg", "png", "webp", "pdf"];
     const extension = (archivo.name.split(".").pop() || "jpg").toLowerCase();
+    if (!extPermitidas.includes(extension) || archivo.type === "image/svg+xml") {
+      console.warn("[Supabase Storage] Formato de comprobante no permitido:", extension, archivo.type);
+      return null;
+    }
+
     const nombreLimpio = archivo.name.replace(/[^a-zA-Z0-9]/g, "_").slice(0, 20);
-    const nombreUnico = `comp_${Date.now()}_${codigoPedido}_${nombreLimpio}.${extension}`;
+    const codigoLimpio = String(codigoPedido || "pedido").replace(/[^a-zA-Z0-9_-]/g, "");
+    const nombreUnico = `comp_${Date.now()}_${codigoLimpio}_${nombreLimpio}.${extension}`;
 
     const { data, error } = await client.storage
       .from("comprobantes-transferencia")
@@ -1089,8 +1102,15 @@ async function supabaseCrearPedido(pedido) {
 
       if (!rpcError && rpcData && rpcData.exito) {
         if (rpcData.id) pedido.id = Number(rpcData.id);
+        if (rpcData.total !== undefined && !isNaN(Number(rpcData.total))) {
+          pedido.total = Math.round(Number(rpcData.total));
+        }
         console.log(`[Supabase] ✓ Pedido ${pedido.codigo} registrado exitosamente vía RPC registrar_pedido_checkout.`);
         return true;
+      }
+      if (!rpcError && rpcData && rpcData.exito === false) {
+        console.error("[Supabase] Registro de pedido rechazado por validación del servidor:", rpcData.error || "Error desconocido");
+        return false;
       }
       if (rpcError) {
         console.warn("[Supabase] Aviso en RPC registrar_pedido_checkout, probando inserción directa:", rpcError.message);

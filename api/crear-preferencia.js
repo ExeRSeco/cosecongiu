@@ -1,31 +1,15 @@
 // Vercel Serverless Function: Creación de Preferencia de Pago en Mercado Pago
 // Protección: Rate limiting por IP y validación de precios oficial contra base de datos Supabase
 
-const IP_RATE_LIMIT = new Map();
-const RATE_LIMIT_WINDOW_MS = 60 * 1000; // 1 minuto
-const MAX_REQUESTS_PER_WINDOW = 20; // Máximo 20 preferencias por IP por minuto
-
-function verificarRateLimit(ip) {
-  if (!ip || ip === "ip-desconocida") return true;
-  const ahora = Date.now();
-  const registro = IP_RATE_LIMIT.get(ip) || [];
-  const recientes = registro.filter(t => ahora - t < RATE_LIMIT_WINDOW_MS);
-  if (recientes.length >= MAX_REQUESTS_PER_WINDOW) {
-    return false;
-  }
-  recientes.push(ahora);
-  IP_RATE_LIMIT.set(ip, recientes);
-  return true;
-}
+const {
+  obtenerUrlTiendaSegura,
+  aplicarCorsSeguro,
+  verificarRateLimitIp
+} = require("./enviar-email");
 
 module.exports = async (req, res) => {
-  // Configuración de cabeceras CORS
-  res.setHeader("Access-Control-Allow-Origin", "*");
-  res.setHeader("Access-Control-Allow-Methods", "GET,OPTIONS,PATCH,DELETE,POST,PUT");
-  res.setHeader(
-    "Access-Control-Allow-Headers",
-    "X-CSRF-Token, X-Requested-With, Accept, Accept-Version, Content-Length, Content-MD5, Content-Type, Date, X-Api-Version"
-  );
+  // Configuración de cabeceras CORS restringidas a orígenes válidos de la tienda
+  aplicarCorsSeguro(req, res, "GET,OPTIONS,POST");
 
   if (req.method === "OPTIONS") {
     res.status(200).end();
@@ -36,10 +20,8 @@ module.exports = async (req, res) => {
     return res.status(405).json({ error: "Método no permitido. Utiliza POST." });
   }
 
-  // Rate Limiting anti-abuso
-  const forwarded = req.headers["x-forwarded-for"];
-  const clientIp = forwarded ? forwarded.split(",")[0].trim() : (req.socket?.remoteAddress || "ip-desconocida");
-  if (!verificarRateLimit(clientIp)) {
+  // Rate Limiting anti-abuso (máximo 20 preferencias por IP por minuto)
+  if (!verificarRateLimitIp(req, 20, "crear-preferencia")) {
     return res.status(429).json({ error: "Demasiadas solicitudes. Por favor espera un momento antes de volver a intentar." });
   }
 
@@ -54,13 +36,11 @@ module.exports = async (req, res) => {
     const mpAccessToken = process.env.MP_ACCESS_TOKEN;
     if (!mpAccessToken) {
       console.error("[Crear Preferencia] Error: MP_ACCESS_TOKEN no está configurado en las variables de entorno del servidor.");
-      return res.status(500).json({ error: "La pasarela de pagos no está configurada en el servidor (MP_ACCESS_TOKEN ausente)." });
+      return res.status(500).json({ error: "La pasarela de pagos no está configurada en el servidor." });
     }
 
-    // URL base de la tienda en Vercel o producción
-    const host = req.headers["x-forwarded-host"] || req.headers.host || "cosecongiu.vercel.app";
-    const proto = req.headers["x-forwarded-proto"] || "https";
-    const siteUrl = `${proto}://${host}`;
+    // URL base validada contra lista blanca de dominios de la tienda
+    const siteUrl = obtenerUrlTiendaSegura(req);
 
     // Validación y mapeo seguro de ítems del molde al formato requerido por Mercado Pago
     const preferenceItems = [];
@@ -87,53 +67,101 @@ module.exports = async (req, res) => {
       });
     }
 
-    // Validación y recálculo estricto contra Supabase para prevenir manipulación del precio en el cliente
-    const supabaseUrl = process.env.SUPABASE_URL;
+    // Validación y recálculo ESTRICTO contra Supabase (nunca aceptar precios no verificados del cliente)
+    const supabaseUrl = process.env.SUPABASE_URL || "https://obvboktbdbahgbvemlid.supabase.co";
     const supabaseKey = process.env.SUPABASE_SERVICE_ROLE_KEY || process.env.SUPABASE_ANON_KEY;
 
-    if (supabaseUrl && supabaseKey) {
-      try {
-        const idsNumericos = preferenceItems
-          .map(i => i.id)
-          .filter(id => !isNaN(Number(id)) && Number(id) > 0);
+    if (!supabaseUrl || !supabaseKey) {
+      return res.status(500).json({ error: "Error de configuración del servidor al validar el catálogo." });
+    }
 
-        if (idsNumericos.length > 0) {
-          const idsQuery = idsNumericos.join(",");
-          const resProd = await fetch(`${supabaseUrl}/rest/v1/productos?id=in.(${idsQuery})&select=id,nombre,precio,en_promo,precio_promo`, {
+    const idsNumericos = preferenceItems
+      .map(i => i.id)
+      .filter(id => /^\d+$/.test(id) && Number(id) > 0);
+
+    if (idsNumericos.length !== preferenceItems.length) {
+      return res.status(400).json({ error: "Uno o más identificadores de molde son inválidos." });
+    }
+
+    try {
+      const baseUrl = supabaseUrl.replace(/\/+$/, "");
+      const idsQuery = idsNumericos.join(",");
+      const resProd = await fetch(`${baseUrl}/rest/v1/productos?id=in.(${idsQuery})&select=id,nombre,precio,en_promo,precio_promo,es_gratuito`, {
+        headers: {
+          "apikey": supabaseKey,
+          "Authorization": `Bearer ${supabaseKey}`
+        }
+      });
+
+      if (!resProd.ok) {
+        console.error(`[Crear Preferencia] Supabase rechazó la consulta de catálogo (HTTP ${resProd.status}).`);
+        return res.status(503).json({ error: "No se pudo verificar los precios oficiales en este momento." });
+      }
+
+      const dbProducts = await resProd.json();
+      const dbMap = new Map();
+      (dbProducts || []).forEach(p => dbMap.set(String(p.id), p));
+
+      for (const item of preferenceItems) {
+        const prodDb = dbMap.get(String(item.id));
+        if (!prodDb) {
+          return res.status(400).json({ error: `El producto ID "${item.id}" no existe en el catálogo oficial.` });
+        }
+
+        const esGratisDb = Boolean(prodDb.es_gratuito) || Number(prodDb.precio) <= 0;
+        const precioOficial = esGratisDb
+          ? 0
+          : Math.round(
+            (prodDb.en_promo && Number(prodDb.precio_promo) > 0)
+              ? Number(prodDb.precio_promo)
+              : Number(prodDb.precio)
+          );
+
+        if (precioOficial <= 0) {
+          return res.status(400).json({ error: `El molde "${prodDb.nombre || item.id}" es gratuito y no requiere pago por Mercado Pago.` });
+        }
+
+        // Forzar siempre el título y precio oficial registrados en la base de datos
+        item.title = String(prodDb.nombre || item.title).replace(/[\r\n]/g, " ").trim().slice(0, 250);
+        if (item.unit_price !== precioOficial) {
+          console.info(`[Crear Preferencia] Sincronizando precio oficial para molde ID ${item.id}: $${precioOficial} (enviado: $${item.unit_price})`);
+          item.unit_price = precioOficial;
+        }
+      }
+
+      // Si existe SERVICE_ROLE_KEY y viene codigoPedido, comprobar también coincidencia y existencia de la orden en BD
+      if (codigoPedido && process.env.SUPABASE_SERVICE_ROLE_KEY) {
+        const totalPreferencia = preferenceItems.reduce((acc, it) => acc + (it.unit_price * it.quantity), 0);
+        const resPedCheck = await fetch(
+          `${baseUrl}/rest/v1/pedidos?codigo=eq.${encodeURIComponent(String(codigoPedido))}&select=id,total,estado`,
+          {
             headers: {
               "apikey": supabaseKey,
               "Authorization": `Bearer ${supabaseKey}`
             }
-          });
-
-          if (resProd.ok) {
-            const dbProducts = await resProd.json();
-            const dbMap = new Map();
-            (dbProducts || []).forEach(p => dbMap.set(String(p.id), p));
-
-            for (const item of preferenceItems) {
-              const prodDb = dbMap.get(String(item.id));
-              if (prodDb) {
-                const precioOficial = Math.round(
-                  (prodDb.en_promo && Number(prodDb.precio_promo) > 0)
-                    ? Number(prodDb.precio_promo)
-                    : Number(prodDb.precio)
-                );
-
-                // Forzar siempre el precio oficial registrado en la base de datos
-                if (item.unit_price !== precioOficial) {
-                  console.info(`[Crear Preferencia] Sincronizando precio oficial para molde ID ${item.id}: $${precioOficial} (enviado: $${item.unit_price})`);
-                  item.unit_price = precioOficial;
-                }
-              } else {
-                return res.status(400).json({ error: `El producto ID "${item.id}" no existe en el catálogo oficial.` });
-              }
-            }
           }
+        );
+        if (!resPedCheck.ok) {
+          console.error(`[Crear Preferencia] Error consultando orden ${codigoPedido} (HTTP ${resPedCheck.status}).`);
+          return res.status(503).json({ error: "No se pudo verificar el pedido registrado. Intenta nuevamente." });
         }
-      } catch (errSupabase) {
-        console.warn("[Crear Preferencia] Aviso: No se pudo verificar precios en tiempo real con Supabase:", errSupabase.message);
+        const pedidosCheck = await resPedCheck.json();
+        if (!Array.isArray(pedidosCheck) || pedidosCheck.length === 0) {
+          console.warn(`[Seguridad MP] Intento de crear preferencia para pedido inexistente: ${codigoPedido}`);
+          return res.status(404).json({ error: "El pedido no se registró correctamente en la base de datos. Intenta nuevamente." });
+        }
+        const pedReal = pedidosCheck[0];
+        if (pedReal.estado === "completada") {
+          return res.status(409).json({ error: "Este pedido ya fue completado anteriormente." });
+        }
+        if (Math.abs(Math.round(Number(pedReal.total || 0)) - totalPreferencia) > 1) {
+          console.warn(`[Seguridad MP] Discrepancia de total para ${codigoPedido}: preferencia=${totalPreferencia} vs orden=${pedReal.total}`);
+          return res.status(400).json({ error: "Los ítems enviados no coinciden con el total del pedido registrado." });
+        }
       }
+    } catch (errSupabase) {
+      console.error("[Crear Preferencia] Error verificando precios en Supabase:", errSupabase.message);
+      return res.status(503).json({ error: "Error de conexión al validar precios oficiales. Intenta nuevamente." });
     }
 
     const payerEmail = (cliente && cliente.email && cliente.email.includes("@")) 
@@ -175,8 +203,7 @@ module.exports = async (req, res) => {
     if (!mpResponse.ok) {
       console.error("[Mercado Pago Error]", data);
       return res.status(mpResponse.status).json({
-        error: data.message || "Error al generar la preferencia en Mercado Pago",
-        detalles: data
+        error: "Error al generar la preferencia en Mercado Pago."
       });
     }
 
@@ -188,8 +215,7 @@ module.exports = async (req, res) => {
   } catch (error) {
     console.error("[Crear Preferencia Error]", error);
     return res.status(500).json({
-      error: "Error interno al comunicarse con Mercado Pago",
-      mensaje: error.message
+      error: "Error interno al comunicarse con Mercado Pago."
     });
   }
 };

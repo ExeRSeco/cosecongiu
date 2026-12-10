@@ -1,36 +1,19 @@
 // Vercel Serverless Function: Verificación segura de pagos de Mercado Pago tras retorno del checkout
 // Previene auto-aprobación fraudulenta verificando directamente contra la API oficial de Mercado Pago
 
-const { procesarAprobacionMercadoPagoServer } = require("./enviar-email");
-
-const IP_RATE_LIMIT = new Map();
-const RATE_LIMIT_WINDOW_MS = 60 * 1000;
-const MAX_REQUESTS_PER_WINDOW = 30;
-
-function verificarRateLimit(ip) {
-  if (!ip || ip === "ip-desconocida") return true;
-  const ahora = Date.now();
-  const registro = IP_RATE_LIMIT.get(ip) || [];
-  const recientes = registro.filter(t => ahora - t < RATE_LIMIT_WINDOW_MS);
-  if (recientes.length >= MAX_REQUESTS_PER_WINDOW) return false;
-  recientes.push(ahora);
-  IP_RATE_LIMIT.set(ip, recientes);
-  return true;
-}
+const {
+  procesarAprobacionMercadoPagoServer,
+  obtenerUrlTiendaSegura,
+  aplicarCorsSeguro,
+  verificarRateLimitIp
+} = require("./enviar-email");
 
 module.exports = async (req, res) => {
-  res.setHeader("Access-Control-Allow-Origin", "*");
-  res.setHeader("Access-Control-Allow-Methods", "GET,POST,OPTIONS");
-  res.setHeader(
-    "Access-Control-Allow-Headers",
-    "X-CSRF-Token, X-Requested-With, Accept, Accept-Version, Content-Length, Content-MD5, Content-Type, Date, X-Api-Version"
-  );
+  aplicarCorsSeguro(req, res, "GET,POST,OPTIONS");
 
   if (req.method === "OPTIONS") return res.status(200).end();
 
-  const forwarded = req.headers["x-forwarded-for"];
-  const clientIp = forwarded ? forwarded.split(",")[0].trim() : (req.socket?.remoteAddress || "ip-desconocida");
-  if (!verificarRateLimit(clientIp)) {
+  if (!verificarRateLimitIp(req, 30, "verificar-pago")) {
     return res.status(429).json({ error: "Demasiadas solicitudes. Por favor espera un momento." });
   }
 
@@ -91,18 +74,25 @@ module.exports = async (req, res) => {
       });
     }
 
-    // 2. Si está aprobado y coincide la referencia, actualizar pedido en Supabase a 'completada' y enviar correo
-    const host = req.headers["x-forwarded-host"] || req.headers.host || "cosecongiu.vercel.app";
-    const proto = req.headers["x-forwarded-proto"] || "https";
-    const urlTienda = `${proto}://${host}`;
+    // 2. Si está aprobado y coincide la referencia, validar monto real y actualizar pedido en Supabase
+    const urlTienda = obtenerUrlTiendaSegura(req);
 
-    const { actualizado, emailEnviado, yaEnviado } = await procesarAprobacionMercadoPagoServer({
+    const { actualizado, emailEnviado, yaEnviado, errorMonto, motivo } = await procesarAprobacionMercadoPagoServer({
       supabaseUrl,
       supabaseKey,
       codigoPedido: codigo,
       numeroOperacion: String(paymentId),
+      montoPagado: Number(pago.transaction_amount),
+      monedaPagada: pago.currency_id || "ARS",
       urlTienda
     });
+
+    if (errorMonto) {
+      return res.status(400).json({
+        verified: false,
+        error: motivo || "El monto pagado no coincide con el pedido."
+      });
+    }
 
     if (actualizado) {
       console.log(`[Verificar Pago MP] ✓ Pedido ${codigo} verificado y sincronizado (emailEnviado=${emailEnviado}).`);
