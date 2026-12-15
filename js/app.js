@@ -128,6 +128,97 @@ function renderIconoMolde(icono, clase = "") {
   return `<i data-lucide="${iconoLucide}" class="${clase}"></i>`;
 }
 
+// Metadatos uniformes por nivel de dificultad de moldería
+const NIVELES_DIFICULTAD = {
+  principiante: {
+    clave: "principiante",
+    etiqueta: "Principiante",
+    nivel: 1,
+    clase: "nivel-principiante",
+    icono: "sparkles",
+    aclaracion: "Ideal si recién empezás en la costura o buscás un proyecto simple, rápido y guiado paso a paso."
+  },
+  intermedio: {
+    clave: "intermedio",
+    etiqueta: "Intermedio",
+    nivel: 2,
+    clase: "nivel-intermedio",
+    icono: "layers",
+    aclaracion: "Pensado para quienes ya dominan costuras rectas básicas e incorporan cierres, forrería o vistas."
+  },
+  avanzado: {
+    clave: "avanzado",
+    etiqueta: "Avanzado",
+    nivel: 3,
+    clase: "nivel-avanzado",
+    icono: "zap",
+    aclaracion: "Requiere experiencia previa con máquina de coser, terminaciones cuidadas y armado en varias etapas."
+  },
+  experto: {
+    clave: "experto",
+    etiqueta: "Experto",
+    nivel: 4,
+    clase: "nivel-experto",
+    icono: "trophy",
+    aclaracion: "Moldería técnica de alta complejidad con múltiples piezas, estructura y acabados profesionales."
+  }
+};
+
+function normalizarDificultad(valor) {
+  if (!valor || typeof valor !== "string") return "";
+  const limpia = valor
+    .trim()
+    .toLowerCase()
+    .normalize("NFD")
+    .replace(/[\u0300-\u036f]/g, "");
+  return NIVELES_DIFICULTAD[limpia] ? limpia : "";
+}
+
+function obtenerMetaDificultad(valor) {
+  const clave = normalizarDificultad(valor);
+  return clave ? NIVELES_DIFICULTAD[clave] : null;
+}
+
+function renderBarrasDificultad(nivelNum) {
+  let html = '<span class="difficulty-bars" aria-hidden="true">';
+  for (let i = 1; i <= 4; i++) {
+    html += `<span class="difficulty-bar ${i <= nivelNum ? 'active' : ''}"></span>`;
+  }
+  html += '</span>';
+  return html;
+}
+
+function renderBadgeDificultad(valor, esCompactoAdmin = false) {
+  const meta = obtenerMetaDificultad(valor);
+  if (!meta) return "";
+  const claseBase = esCompactoAdmin ? "difficulty-chip-mini" : "product-difficulty-badge";
+  return `
+    <span class="${claseBase} ${meta.clase}" title="Nivel de dificultad: ${escaparHTML(meta.etiqueta)}">
+      ${renderBarrasDificultad(meta.nivel)}
+      <span>${escaparHTML(meta.etiqueta)}</span>
+    </span>
+  `;
+}
+
+function renderCartelDificultadProducto(valor) {
+  const meta = obtenerMetaDificultad(valor);
+  if (!meta) return "";
+  return `
+    <div class="product-detail-difficulty-card ${meta.clase}" role="note" aria-label="Nivel de dificultad del molde">
+      <div class="product-detail-difficulty-icon">
+        <i data-lucide="${meta.icono}" class="ui-icon"></i>
+      </div>
+      <div class="product-detail-difficulty-body">
+        <div class="product-detail-difficulty-top">
+          <span class="product-detail-difficulty-title">Nivel de dificultad: ${escaparHTML(meta.etiqueta)}</span>
+          ${renderBarrasDificultad(meta.nivel)}
+        </div>
+        <p class="product-detail-difficulty-note">${escaparHTML(meta.aclaracion)}</p>
+      </div>
+    </div>
+  `;
+}
+
 // Variables globales del estado de nuestra tienda
 let productos = [];
 let carrito = [];
@@ -137,6 +228,7 @@ let pedidos = [];
 let filtrosCatalogo = {
   busqueda: "",
   categoria: "todas",
+  dificultad: "todas",
   orden: "defecto" // "defecto", "precio-menor", "precio-mayor", "nombre"
 };
 
@@ -641,6 +733,7 @@ function cargarDatosDesdeLocalStorage() {
           imagenes: imagenesArray,
           imagen: imagenPrincipal,
           esGratuito: Boolean(p.esGratuito || p.precio === 0),
+          dificultad: normalizarDificultad(p.dificultad),
           precioUsd: (typeof p.precioUsd !== "undefined" && p.precioUsd !== null) ? Number(p.precioUsd) : 0,
           precioPromoUsd: (typeof p.precioPromoUsd !== "undefined" && p.precioPromoUsd !== null) ? Number(p.precioPromoUsd) : 0
         };
@@ -702,7 +795,7 @@ function guardarProductosEnStorage() {
         id: p.id, nombre: p.nombre, descripcion: p.descripcion,
         categoria: p.categoria, icono: p.icono, precio: p.precio,
         enPromo: p.enPromo, precioPromo: p.precioPromo,
-        esGratuito: p.esGratuito, archivoUrl: null, archivoSpecsUrl: null,
+        esGratuito: p.esGratuito, dificultad: normalizarDificultad(p.dificultad), archivoUrl: null, archivoSpecsUrl: null,
         imagenes: (p.imagenes || []).filter(img => !img.startsWith("data:")),
         imagen: p.imagen && !p.imagen.startsWith("data:") ? p.imagen : null,
         linkVideo: p.linkVideo || ""
@@ -2025,6 +2118,7 @@ function verDetalleProductoInterno(productoId) {
 
       <h2 class="product-detail-title">${escaparHTML(producto.nombre)}</h2>
       <p class="product-detail-desc">${escaparHTML(producto.descripcion)}</p>
+      ${renderCartelDificultadProducto(producto.dificultad)}
 
       <div class="product-price-box" style="margin-top: 0.5rem; margin-bottom: 0.5rem;">
         ${esGratis ? `
@@ -2148,6 +2242,27 @@ function limpiarBusquedaCatalogo() {
   if (input) input.focus();
 }
 
+function filtrarCatalogoPorDificultad(nuevoNivel) {
+  filtrosCatalogo.dificultad = normalizarDificultad(nuevoNivel) || "todas";
+  renderCatalogo();
+}
+
+function restablecerFiltrosCatalogo() {
+  filtrosCatalogo.busqueda = "";
+  filtrosCatalogo.categoria = "todas";
+  filtrosCatalogo.dificultad = "todas";
+
+  const inputBusq = document.getElementById("catalogo-busqueda");
+  if (inputBusq) inputBusq.value = "";
+  const btnClear = document.getElementById("btn-clear-catalogo-search");
+  if (btnClear) btnClear.style.display = "none";
+  const selectDif = document.getElementById("catalogo-dificultad");
+  if (selectDif) selectDif.value = "todas";
+
+  renderCategoriasChips();
+  renderCatalogo();
+}
+
 function cambiarOrdenCatalogo(nuevoOrden) {
   filtrosCatalogo.orden = nuevoOrden;
   renderCatalogo();
@@ -2164,19 +2279,28 @@ function renderCatalogoInterno() {
 
   const topProducto = obtenerProductoMasVendido();
 
-  // 1. Filtrado por texto (búsqueda en nombre y descripción)
+  // 1. Filtrado por texto (búsqueda en nombre, descripción, categoría y nivel)
   let listaFiltrada = productos.filter(producto => {
     if (!filtrosCatalogo.busqueda) return true;
     const nombreMatch = (producto.nombre || "").toLowerCase().includes(filtrosCatalogo.busqueda);
     const descMatch = (producto.descripcion || "").toLowerCase().includes(filtrosCatalogo.busqueda);
     const catMatch = (producto.categoria || "").toLowerCase().includes(filtrosCatalogo.busqueda);
-    return nombreMatch || descMatch || catMatch;
+    const metaDif = obtenerMetaDificultad(producto.dificultad);
+    const difMatch = metaDif ? metaDif.etiqueta.toLowerCase().includes(filtrosCatalogo.busqueda) : false;
+    return nombreMatch || descMatch || catMatch || difMatch;
   });
 
   // 2. Filtrado por categoría
   if (filtrosCatalogo.categoria && filtrosCatalogo.categoria !== "todas") {
     listaFiltrada = listaFiltrada.filter(producto => {
       return (producto.categoria || "Otros").toLowerCase() === filtrosCatalogo.categoria.toLowerCase();
+    });
+  }
+
+  // 2.1 Filtrado por nivel de dificultad
+  if (filtrosCatalogo.dificultad && filtrosCatalogo.dificultad !== "todas") {
+    listaFiltrada = listaFiltrada.filter(producto => {
+      return normalizarDificultad(producto.dificultad) === filtrosCatalogo.dificultad;
     });
   }
 
@@ -2232,7 +2356,7 @@ function renderCatalogoInterno() {
         <div style="margin-bottom: 0.6rem;"><i data-lucide="search-x" class="ui-icon-lg" style="color: var(--text-muted); width: 3rem; height: 3rem;"></i></div>
         <h3>No encontramos moldes con ese criterio</h3>
         <p style="color: var(--text-muted); margin: 0.5rem 0 1.25rem 0;">Prueba usando otras palabras o restableciendo los filtros de categoría.</p>
-        <button class="btn btn-secondary btn-sm" onclick="limpiarBusquedaCatalogo(); seleccionarCategoria('todas');">
+        <button type="button" class="btn btn-secondary btn-sm" onclick="restablecerFiltrosCatalogo()">
           <i data-lucide="rotate-ccw" class="ui-icon"></i> Restablecer búsqueda y filtros
         </button>
       </div>
@@ -2282,7 +2406,10 @@ function renderCatalogoInterno() {
         </div>
         `)}
 
-        <span class="product-category-badge">${escaparHTML(producto.categoria || 'Moldería')}</span>
+        <div class="product-meta-pills">
+          <span class="product-category-badge">${escaparHTML(producto.categoria || 'Moldería')}</span>
+          ${renderBadgeDificultad(producto.dificultad)}
+        </div>
 
         <h3 class="product-title">
           <a href="#producto-${producto.id}" class="product-title-link" onclick="verDetalleProducto(${producto.id}); return false;" title="Ver página y detalles de este molde">
@@ -3496,6 +3623,7 @@ async function guardarProducto(evento) {
   const descripcion = document.getElementById("producto-descripcion").value.trim();
   const categoria = document.getElementById("producto-categoria") ? document.getElementById("producto-categoria").value : "Otros";
   const icono = document.getElementById("producto-icono") ? document.getElementById("producto-icono").value : "file-text";
+  const dificultad = normalizarDificultad(document.getElementById("producto-dificultad") ? document.getElementById("producto-dificultad").value : "");
   const checkGratuito = document.getElementById("producto-es-gratuito");
   const esGratuito = checkGratuito ? checkGratuito.checked : false;
 
@@ -3606,6 +3734,7 @@ async function guardarProducto(evento) {
         productos[index].descripcion = descripcion;
         productos[index].categoria = categoria;
         productos[index].icono = icono;
+        productos[index].dificultad = dificultad;
         productos[index].precio = precio;
         productos[index].precioUsd = isNaN(precioUsd) ? 0 : precioUsd;
         productos[index].enPromo = esPromo;
@@ -3635,6 +3764,7 @@ async function guardarProducto(evento) {
         descripcion: descripcion,
         categoria: categoria,
         icono: icono,
+        dificultad: dificultad,
         precio: precio,
         precioUsd: isNaN(precioUsd) ? 0 : precioUsd,
         enPromo: esPromo,
@@ -3666,9 +3796,12 @@ async function guardarProducto(evento) {
 
     resetearFormulario();
     filtrosCatalogo.categoria = "todas";
+    filtrosCatalogo.dificultad = "todas";
     filtrosCatalogo.busqueda = "";
     const inputBusq = document.getElementById("catalogo-busqueda");
     if (inputBusq) inputBusq.value = "";
+    const selectDif = document.getElementById("catalogo-dificultad");
+    if (selectDif) selectDif.value = "todas";
     renderCategoriasChips();
     renderAdmin();
     renderCatalogo();
@@ -3698,6 +3831,10 @@ function editarProducto(id) {
 
   if (document.getElementById("producto-icono")) {
     document.getElementById("producto-icono").value = producto.icono || "scissors";
+  }
+
+  if (document.getElementById("producto-dificultad")) {
+    document.getElementById("producto-dificultad").value = normalizarDificultad(producto.dificultad);
   }
 
   if (document.getElementById("producto-link-archivos")) {
@@ -3841,6 +3978,9 @@ function resetearFormulario() {
   }
   if (document.getElementById("producto-icono")) {
     document.getElementById("producto-icono").value = "scissors";
+  }
+  if (document.getElementById("producto-dificultad")) {
+    document.getElementById("producto-dificultad").value = "";
   }
   const checkGratis = document.getElementById("producto-es-gratuito");
   if (checkGratis) {
@@ -4673,7 +4813,9 @@ function renderCatalogoAdmin() {
       const nombreMatch = (p.nombre || "").toLowerCase().includes(q);
       const descMatch = (p.descripcion || "").toLowerCase().includes(q);
       const catMatch = (p.categoria || "").toLowerCase().includes(q);
-      return nombreMatch || descMatch || catMatch;
+      const metaDif = obtenerMetaDificultad(p.dificultad);
+      const difMatch = metaDif ? metaDif.etiqueta.toLowerCase().includes(q) : false;
+      return nombreMatch || descMatch || catMatch || difMatch;
     });
   }
 
@@ -4725,6 +4867,7 @@ function renderCatalogoAdmin() {
               <strong>${escaparHTML(producto.nombre)}</strong> ↗
             </a>
             <span class="category-chip-mini">${escaparHTML(producto.categoria || 'Otros')}</span>
+            ${renderBadgeDificultad(producto.dificultad, true)}
             ${esGratis ? `
               <span class="free-badge-mini"><i data-lucide="gift" class="ui-icon-xs"></i> GRATIS</span>
             ` : (producto.enPromo ? `

@@ -21,18 +21,20 @@ CREATE TABLE IF NOT EXISTS public.productos (
   imagen TEXT, -- URL de la imagen en Supabase Storage
   archivo_url TEXT, -- Nombre o ruta del archivo PDF de moldería en Supabase Storage (bucket privado 'moldes-archivos')
   es_gratuito BOOLEAN NOT NULL DEFAULT FALSE, -- Indica si el molde es de descarga gratuita (Freebie)
+  dificultad TEXT DEFAULT '', -- Nivel de dificultad: 'principiante' | 'intermedio' | 'avanzado' | 'experto' | ''
   link_archivos TEXT, -- Enlace alternativo a carpeta de Google Drive con moldes en PDF
   link_video TEXT, -- Enlace al video tutorial (YouTube/Drive)
   created_at TIMESTAMPTZ NOT NULL DEFAULT TIMEZONE('utc', NOW())
 );
 
--- Migración idempotente para precios en USD, archivo privado, moldes gratuitos, múltiples fotos y archivo de especificaciones
+-- Migración idempotente para precios en USD, archivo privado, moldes gratuitos, múltiples fotos, archivo de especificaciones y dificultad
 ALTER TABLE public.productos ADD COLUMN IF NOT EXISTS precio_usd NUMERIC(10,2) DEFAULT 0;
 ALTER TABLE public.productos ADD COLUMN IF NOT EXISTS precio_promo_usd NUMERIC(10,2) DEFAULT 0;
 ALTER TABLE public.productos ADD COLUMN IF NOT EXISTS archivo_url TEXT;
 ALTER TABLE public.productos ADD COLUMN IF NOT EXISTS archivo_specs_url TEXT;
 ALTER TABLE public.productos ADD COLUMN IF NOT EXISTS imagenes JSONB DEFAULT '[]'::jsonb;
 ALTER TABLE public.productos ADD COLUMN IF NOT EXISTS es_gratuito BOOLEAN DEFAULT FALSE;
+ALTER TABLE public.productos ADD COLUMN IF NOT EXISTS dificultad TEXT DEFAULT '';
 
 ALTER TABLE public.pedido_items ADD COLUMN IF NOT EXISTS archivo_url TEXT;
 ALTER TABLE public.pedido_items ADD COLUMN IF NOT EXISTS archivo_specs_url TEXT;
@@ -186,7 +188,7 @@ CREATE POLICY "Administración de productos solo por admins aprobados"
 -- Los visitantes anónimos solo pueden consultar las columnas de visualización del catálogo.
 -- Se revoca la lectura pública de las columnas privadas (archivo_url, link_archivos, link_video) para evitar descargas sin compra previa.
 REVOKE SELECT ON public.productos FROM anon;
-GRANT SELECT (id, nombre, descripcion, categoria, icono, precio, en_promo, precio_promo, precio_usd, precio_promo_usd, imagen, imagenes, es_gratuito, created_at) ON public.productos TO anon;
+GRANT SELECT (id, nombre, descripcion, categoria, icono, precio, en_promo, precio_promo, precio_usd, precio_promo_usd, imagen, imagenes, es_gratuito, dificultad, created_at) ON public.productos TO anon;
 GRANT SELECT ON public.productos TO authenticated, service_role;
 
 -- B) POLÍTICAS PARA PEDIDOS:

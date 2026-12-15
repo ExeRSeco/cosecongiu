@@ -739,7 +739,7 @@ async function supabaseObtenerProductos() {
 
   try {
     const esAdmin = typeof estaAdminLogueado === "function" && estaAdminLogueado();
-    const colsPublicas = "id, nombre, descripcion, categoria, icono, precio, en_promo, precio_promo, precio_usd, precio_promo_usd, imagen, imagenes, es_gratuito, created_at";
+    const colsPublicas = "id, nombre, descripcion, categoria, icono, precio, en_promo, precio_promo, precio_usd, precio_promo_usd, imagen, imagenes, es_gratuito, dificultad, created_at";
     const colsPublicasBase = "id, nombre, descripcion, categoria, icono, precio, en_promo, precio_promo, precio_usd, precio_promo_usd, imagen, es_gratuito, created_at";
     const columnas = esAdmin ? "*" : colsPublicas;
 
@@ -801,6 +801,7 @@ async function supabaseObtenerProductos() {
         archivoUrl: archUrl,
         archivoSpecsUrl: specsUrl,
         esGratuito: Boolean(p.es_gratuito),
+        dificultad: p.dificultad || "",
         linkArchivos: archUrl || p.link_archivos || "",
         linkVideo: p.link_video || ""
       };
@@ -849,6 +850,7 @@ async function supabaseGuardarProducto(producto, esNuevo = false) {
     archivo_url: producto.archivoUrl || null,
     archivo_specs_url: producto.archivoSpecsUrl || null,
     es_gratuito: Boolean(producto.esGratuito),
+    dificultad: producto.dificultad || "",
     link_archivos: linkArchivosSerializado,
     link_video: producto.linkVideo || ""
   };
@@ -866,6 +868,7 @@ async function supabaseGuardarProducto(producto, esNuevo = false) {
     imagen: imagenPrincipal,
     archivo_url: producto.archivoUrl || null,
     es_gratuito: Boolean(producto.esGratuito),
+    dificultad: producto.dificultad || "",
     link_archivos: linkArchivosSerializado,
     link_video: producto.linkVideo || ""
   };
