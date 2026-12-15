@@ -5,7 +5,9 @@ const {
   procesarAprobacionMercadoPagoServer,
   obtenerUrlTiendaSegura,
   aplicarCorsSeguro,
-  verificarRateLimitIp
+  verificarRateLimitIp,
+  SUPABASE_URL_DEFAULT,
+  fetchConTimeout
 } = require("./enviar-email");
 
 module.exports = async (req, res) => {
@@ -32,7 +34,7 @@ module.exports = async (req, res) => {
   }
 
   const mpAccessToken = process.env.MP_ACCESS_TOKEN;
-  const supabaseUrl = process.env.SUPABASE_URL || "https://obvboktbdbahgbvemlid.supabase.co";
+  const supabaseUrl = process.env.SUPABASE_URL || SUPABASE_URL_DEFAULT;
   const supabaseKey = process.env.SUPABASE_SERVICE_ROLE_KEY || process.env.SUPABASE_ANON_KEY;
 
   if (!mpAccessToken) {
@@ -41,7 +43,7 @@ module.exports = async (req, res) => {
 
   try {
     // 1. Consultar estado fáctico oficial en la API de Mercado Pago
-    const mpRes = await fetch(`https://api.mercadopago.com/v1/payments/${paymentId}`, {
+    const mpRes = await fetchConTimeout(`https://api.mercadopago.com/v1/payments/${paymentId}`, {
       headers: { "Authorization": `Bearer ${mpAccessToken}` }
     });
 

@@ -13,6 +13,9 @@ yarn-error.log*
 .vscode/
 .idea/
 
+# Dependencias de Node (funciones serverless / desarrollo local)
+node_modules/
+
 # Variables de entorno y secretos locales
 js/env.js
 .env

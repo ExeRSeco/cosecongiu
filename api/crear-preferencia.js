@@ -4,7 +4,9 @@
 const {
   obtenerUrlTiendaSegura,
   aplicarCorsSeguro,
-  verificarRateLimitIp
+  verificarRateLimitIp,
+  SUPABASE_URL_DEFAULT,
+  fetchConTimeout
 } = require("./enviar-email");
 
 module.exports = async (req, res) => {
@@ -68,7 +70,7 @@ module.exports = async (req, res) => {
     }
 
     // Validación y recálculo ESTRICTO contra Supabase (nunca aceptar precios no verificados del cliente)
-    const supabaseUrl = process.env.SUPABASE_URL || "https://obvboktbdbahgbvemlid.supabase.co";
+    const supabaseUrl = process.env.SUPABASE_URL || SUPABASE_URL_DEFAULT;
     const supabaseKey = process.env.SUPABASE_SERVICE_ROLE_KEY || process.env.SUPABASE_ANON_KEY;
 
     if (!supabaseUrl || !supabaseKey) {
@@ -86,7 +88,7 @@ module.exports = async (req, res) => {
     try {
       const baseUrl = supabaseUrl.replace(/\/+$/, "");
       const idsQuery = idsNumericos.join(",");
-      const resProd = await fetch(`${baseUrl}/rest/v1/productos?id=in.(${idsQuery})&select=id,nombre,precio,en_promo,precio_promo,es_gratuito`, {
+      const resProd = await fetchConTimeout(`${baseUrl}/rest/v1/productos?id=in.(${idsQuery})&select=id,nombre,precio,en_promo,precio_promo,es_gratuito`, {
         headers: {
           "apikey": supabaseKey,
           "Authorization": `Bearer ${supabaseKey}`
@@ -132,7 +134,7 @@ module.exports = async (req, res) => {
       // Si existe SERVICE_ROLE_KEY y viene codigoPedido, comprobar también coincidencia y existencia de la orden en BD
       if (codigoPedido && process.env.SUPABASE_SERVICE_ROLE_KEY) {
         const totalPreferencia = preferenceItems.reduce((acc, it) => acc + (it.unit_price * it.quantity), 0);
-        const resPedCheck = await fetch(
+        const resPedCheck = await fetchConTimeout(
           `${baseUrl}/rest/v1/pedidos?codigo=eq.${encodeURIComponent(String(codigoPedido))}&select=id,total,estado`,
           {
             headers: {
@@ -189,7 +191,7 @@ module.exports = async (req, res) => {
       statement_descriptor: "COSE CON GIU"
     };
 
-    const mpResponse = await fetch("https://api.mercadopago.com/checkout/preferences", {
+    const mpResponse = await fetchConTimeout("https://api.mercadopago.com/checkout/preferences", {
       method: "POST",
       headers: {
         "Content-Type": "application/json",

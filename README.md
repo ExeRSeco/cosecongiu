@@ -23,11 +23,11 @@ El proyecto está preparado para producción con costo $0 de hosting y base de d
 
 1. Crea un proyecto gratuito en [supabase.com](https://supabase.com).
 2. Ve al **SQL Editor** y ejecuta el script completo [`sql/supabase-schema.sql`](file:///d:/Exe/archivos/PROYECTOS/Tienda%20de%20moldes/sql/supabase-schema.sql). Esto creará:
-   - Las tablas `productos`, `pedidos` y `pedido_items` con sus índices y políticas de seguridad RLS.
-   - El bucket de almacenamiento público `moldes-imagenes` en Supabase Storage.
-3. En la tienda web, ingresa al **Panel Admin** (`admin` / `giu2026`) y haz clic en el botón superior **"Modo Local (Respaldo)"**.
-4. Pega tu **Project URL** y tu **Anon Key** (disponibles en *Settings → API* en Supabase) y haz clic en **Guardar y Conectar**.
-5. ¡Listo! La tienda sincronizará automáticamente el catálogo, las fotos en la nube y las ventas en tiempo real.
+   - Las tablas `productos`, `pedidos`, `pedido_items`, `administradores` y `tienda_config` con sus índices, funciones `SECURITY DEFINER` y políticas de seguridad RLS.
+   - Los buckets en Supabase Storage (`moldes-imagenes`, `comprobantes-transferencia` y `moldes-archivos`).
+3. En **Vercel → Settings → Environment Variables**, configura `MP_ACCESS_TOKEN`, `SUPABASE_SERVICE_ROLE_KEY`, `GMAIL_USER`, `GMAIL_APP_PASSWORD` y opcionalmente `MP_WEBHOOK_SECRET`.
+4. En la tienda web, ingresa al **Panel Admin** (`#admin`) con tu cuenta aprobada de Supabase Auth y, si necesitas cambiar de proyecto, haz clic en el botón superior de estado de Supabase.
+5. ¡Listo! La tienda sincronizará el catálogo, pagos de Mercado Pago, descargas protegidas y correos en tiempo real.
 
 > **Modo Respaldo:** Si Supabase no está configurado o no hay conexión a internet, la aplicación sigue funcionando de forma 100% autónoma utilizando `localStorage`.
 
@@ -49,9 +49,8 @@ Abre `http://localhost:8000` en tu navegador.
 
 ---
 
-## 🔑 Credenciales Demo del Panel Admin
-- **Usuario:** `admin` (o correo configurado en Supabase Auth)
-- **Contraseña:** `giu2026`
+## 🔑 Acceso al Panel Admin
+- La autenticación administrativa es exclusiva mediante **Supabase Auth**, validada contra la tabla `public.administradores` (`aprobado = true`) y políticas RLS en PostgreSQL. No existen contraseñas fijas ni modos demo en producción.
 
 ---
 

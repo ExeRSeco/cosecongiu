@@ -261,91 +261,6 @@ async function supabaseObtenerSesion() {
 }
 
 /**
- * Registra un nuevo administrador en Supabase Auth
- */
-async function supabaseRegistrarAdmin(email, password) {
-  const client = obtenerClienteSupabase();
-  if (!client) {
-    return { exito: false, mensaje: "Supabase no está conectado." };
-  }
-
-  try {
-    const { data, error } = await client.auth.signUp({
-      email: email.trim(),
-      password: password.trim()
-    });
-
-    if (error) {
-      return { exito: false, mensaje: error.message };
-    }
-
-    // Registro de respaldo en la tabla public.administradores (en caso de que el trigger de BD no esté activo)
-    try {
-      const emailNorm = email.trim().toLowerCase();
-      await client.from("administradores").insert({
-        user_id: data.user ? data.user.id : null,
-        email: emailNorm,
-        aprobado: false
-      });
-    } catch (e) {
-      // Si ya existe o el trigger lo insertó, continuamos limpiamente
-    }
-
-    return {
-      exito: true,
-      usuario: data.user,
-      sesion: data.session,
-      requiereConfirmacion: !data.session
-    };
-  } catch (err) {
-    return { exito: false, mensaje: err.message };
-  }
-}
-
-/**
- * Envía un enlace de restablecimiento de contraseña a la casilla del administrador
- */
-async function supabaseRecuperarPassword(email) {
-  const client = obtenerClienteSupabase();
-  if (!client) {
-    return { exito: false, mensaje: "Supabase no está conectado." };
-  }
-
-  try {
-    const redirectUrl = window.location.href.split("#")[0];
-    const { error } = await client.auth.resetPasswordForEmail(email.trim(), {
-      redirectTo: redirectUrl
-    });
-
-    if (error) {
-      return { exito: false, mensaje: error.message };
-    }
-
-    return {
-      exito: true,
-      mensaje: "Enlace enviado. Revisa tu casilla de correo para restablecer la contraseña."
-    };
-  } catch (err) {
-    return { exito: false, mensaje: err.message };
-  }
-}
-
-/**
- * Obtiene el usuario autenticado en tiempo real desde Supabase
- */
-async function supabaseObtenerUsuarioActual() {
-  const client = obtenerClienteSupabase();
-  if (!client) return null;
-
-  try {
-    const { data } = await client.auth.getUser();
-    return data && data.user ? data.user : null;
-  } catch (e) {
-    return null;
-  }
-}
-
-/**
  * Escucha cambios en el estado de autenticación de Supabase (SIGNED_IN, SIGNED_OUT, etc.)
  */
 function supabaseEscucharCambiosAuth(callback) {
@@ -407,56 +322,6 @@ async function supabaseVerificarAdminAprobado(email) {
   } catch (err) {
     console.error("[Supabase] Error en supabaseVerificarAdminAprobado:", err);
     return { verificado: false, aprobado: false, error: err.message };
-  }
-}
-
-/**
- * Obtiene la lista completa de administradores y solicitudes de acceso
- */
-async function supabaseObtenerListaAdmins() {
-  const client = obtenerClienteSupabase();
-  if (!client) return [];
-
-  try {
-    const { data, error } = await client
-      .from("administradores")
-      .select("*")
-      .order("created_at", { ascending: false });
-
-    if (error) {
-      console.warn("[Supabase] Error al listar administradores:", error);
-      return [];
-    }
-    return data || [];
-  } catch (e) {
-    console.error("[Supabase] Excepción al listar administradores:", e);
-    return [];
-  }
-}
-
-/**
- * Aprueba o revoca el acceso de un administrador en Supabase
- */
-async function supabaseActualizarEstadoAdmin(id, aprobado, aprobadoPor = "admin") {
-  const client = obtenerClienteSupabase();
-  if (!client) return { exito: false, mensaje: "Supabase no conectado" };
-
-  try {
-    const { data, error } = await client
-      .from("administradores")
-      .update({
-        aprobado: Boolean(aprobado),
-        aprobado_por: aprobadoPor
-      })
-      .eq("id", id)
-      .select();
-
-    if (error) {
-      return { exito: false, mensaje: error.message };
-    }
-    return { exito: true, data };
-  } catch (err) {
-    return { exito: false, mensaje: err.message };
   }
 }
 
@@ -868,7 +733,6 @@ async function supabaseGuardarProducto(producto, esNuevo = false) {
     imagen: imagenPrincipal,
     archivo_url: producto.archivoUrl || null,
     es_gratuito: Boolean(producto.esGratuito),
-    dificultad: producto.dificultad || "",
     link_archivos: linkArchivosSerializado,
     link_video: producto.linkVideo || ""
   };
@@ -1243,43 +1107,6 @@ async function supabaseActualizarEstadoPedido(pedidoIdOCodigo, nuevoEstado, arch
     return true;
   } catch (err) {
     console.error("[Supabase] Error al actualizar pedido:", err);
-    return false;
-  }
-}
-
-/**
- * Marca un pedido como completado tras la aprobación de pago en Mercado Pago
- * Utiliza la función RPC con SECURITY DEFINER para que funcione incluso para visitantes anónimos
- */
-async function supabaseMarcarPedidoCompletadoMP(codigo, numeroOperacion = null) {
-  const client = obtenerClienteSupabase();
-  if (!client || !codigo) return false;
-
-  try {
-    // 1. Intentamos invocar la función RPC segura
-    const { error: rpcError } = await client.rpc("marcar_pedido_completado_mp", {
-      p_codigo: String(codigo),
-      p_numero_operacion: numeroOperacion ? String(numeroOperacion) : null
-    });
-
-    if (!rpcError) {
-      console.log(`[Supabase] ✓ Pedido ${codigo} completado vía RPC marcar_pedido_completado_mp.`);
-      return true;
-    }
-
-    // 2. Fallback a update directo si la RPC no estuviese creada
-    console.warn("[Supabase] Fallback a update directo tras respuesta RPC:", rpcError.message);
-    const { error: updateError } = await client
-      .from("pedidos")
-      .update({
-        estado: "completada",
-        numero_operacion: numeroOperacion ? String(numeroOperacion) : null
-      })
-      .eq("codigo", codigo);
-
-    return !updateError;
-  } catch (err) {
-    console.warn("[Supabase] Error al marcar pedido completado:", err);
     return false;
   }
 }

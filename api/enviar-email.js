@@ -4,6 +4,23 @@
 const IP_RATE_LIMIT = new Map();
 const RATE_LIMIT_WINDOW_MS = 60 * 1000; // 1 minuto
 const URL_TIENDA_OFICIAL = "https://cosecongiu.vercel.app";
+const SUPABASE_URL_DEFAULT = "https://obvboktbdbahgbvemlid.supabase.co";
+
+/**
+ * Ejecuta fetch con timeout explícito (evita bloqueos indefinidos si una API externa demora).
+ */
+async function fetchConTimeout(url, options = {}, timeoutMs = 12000) {
+  if (typeof AbortController === "undefined") {
+    return fetch(url, options);
+  }
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), timeoutMs);
+  try {
+    return await fetch(url, { ...options, signal: controller.signal });
+  } finally {
+    clearTimeout(timer);
+  }
+}
 
 function obtenerIpCliente(req) {
   const forwarded = req && req.headers ? req.headers["x-forwarded-for"] : "";
@@ -82,7 +99,7 @@ function obtenerUrlTiendaSegura(req, urlCand = "") {
           return parsed.origin;
         }
       }
-    } catch (e) {}
+    } catch (e) { }
   }
 
   return URL_TIENDA_OFICIAL;
@@ -101,7 +118,7 @@ function aplicarCorsSeguro(req, res, metodos = "GET,POST,OPTIONS") {
         res.setHeader("Access-Control-Allow-Credentials", "true");
         res.setHeader("Vary", "Origin");
       }
-    } catch (e) {}
+    } catch (e) { }
   }
   res.setHeader("Access-Control-Allow-Methods", metodos);
   res.setHeader(
@@ -135,7 +152,7 @@ function urlSegura(url) {
     if (parsed.protocol === "https:" || parsed.protocol === "http:") {
       return trim;
     }
-  } catch (e) {}
+  } catch (e) { }
   return "";
 }
 
@@ -168,7 +185,7 @@ async function firmarRutaStorage(supabaseUrl, supabaseKey, rutaOUrl, segundosVal
     const baseUrl = supabaseUrl.replace(/\/+$/, "");
     const rutaCodificada = ruta.split("/").map(seg => encodeURIComponent(seg)).join("/");
 
-    const signRes = await fetch(`${baseUrl}/storage/v1/object/sign/moldes-archivos/${rutaCodificada}`, {
+    const signRes = await fetchConTimeout(`${baseUrl}/storage/v1/object/sign/moldes-archivos/${rutaCodificada}`, {
       method: "POST",
       headers: {
         "Content-Type": "application/json",
@@ -217,7 +234,7 @@ function extraerRutasDeLinkArchivos(linkArchivos) {
         molde: parsed.molde || parsed.archivoUrl || "",
         specs: parsed.specs || parsed.archivoSpecsUrl || ""
       };
-    } catch (e) {}
+    } catch (e) { }
   }
   return { molde: trim, specs: "" };
 }
@@ -235,7 +252,7 @@ async function enriquecerItemsDesdeSupabase(supabaseUrl, supabaseKey, codigoPedi
     // 1. Si no recibimos ítems o les faltan IDs, consultar pedido_items en Supabase
     if (itemsBase.length === 0 && codigoPedido && !String(codigoPedido).startsWith("ENV-MANUAL-")) {
       try {
-        const resPed = await fetch(
+        const resPed = await fetchConTimeout(
           `${baseUrl}/rest/v1/pedidos?codigo=eq.${encodeURIComponent(codigoPedido)}&select=id,pedido_items(producto_id,nombre,precio,cantidad,archivo_url,archivo_specs_url,link_archivos,link_video)`,
           {
             headers: {
@@ -265,7 +282,7 @@ async function enriquecerItemsDesdeSupabase(supabaseUrl, supabaseKey, codigoPedi
     const mapaProductos = new Map();
     if (idsProductos.length > 0) {
       try {
-        const resProds = await fetch(
+        const resProds = await fetchConTimeout(
           `${baseUrl}/rest/v1/productos?id=in.(${idsProductos.join(",")})&select=id,nombre,archivo_url,archivo_specs_url,link_archivos,link_video`,
           {
             headers: {
@@ -354,7 +371,7 @@ async function verificarAdminJwt(supabaseUrl, supabaseKey, authHeader) {
 
   const baseUrl = supabaseUrl.replace(/\/+$/, "");
   try {
-    const userRes = await fetch(`${baseUrl}/auth/v1/user`, {
+    const userRes = await fetchConTimeout(`${baseUrl}/auth/v1/user`, {
       headers: {
         "apikey": supabaseKey,
         "Authorization": authHeader
@@ -366,7 +383,7 @@ async function verificarAdminJwt(supabaseUrl, supabaseKey, authHeader) {
 
     // Usar el propio token JWT del admin si no hay service role key para cumplir RLS
     const tokenConsulta = process.env.SUPABASE_SERVICE_ROLE_KEY ? `Bearer ${supabaseKey}` : authHeader;
-    const adminRes = await fetch(
+    const adminRes = await fetchConTimeout(
       `${baseUrl}/rest/v1/administradores?aprobado=eq.true&email=eq.${encodeURIComponent(user.email.toLowerCase())}&select=id,email`,
       {
         headers: {
@@ -638,7 +655,7 @@ const handler = async (req, res) => {
     }
 
     const destinatario = cliente.email.trim().toLowerCase();
-    const supabaseUrl = process.env.SUPABASE_URL || "https://obvboktbdbahgbvemlid.supabase.co";
+    const supabaseUrl = process.env.SUPABASE_URL || SUPABASE_URL_DEFAULT;
     const supabaseKey = process.env.SUPABASE_SERVICE_ROLE_KEY || process.env.SUPABASE_ANON_KEY;
 
     let esAdminVerificado = false;
@@ -664,7 +681,7 @@ const handler = async (req, res) => {
         let pedidoVerificado = null;
 
         if (process.env.SUPABASE_SERVICE_ROLE_KEY) {
-          const resPed = await fetch(`${baseUrl}/rest/v1/pedidos?codigo=eq.${encodeURIComponent(codigoPedido)}&select=id,estado,cliente_email,metodo_pago`, {
+          const resPed = await fetchConTimeout(`${baseUrl}/rest/v1/pedidos?codigo=eq.${encodeURIComponent(codigoPedido)}&select=id,estado,cliente_email,metodo_pago`, {
             headers: {
               "apikey": supabaseKey,
               "Authorization": `Bearer ${supabaseKey}`
@@ -681,7 +698,7 @@ const handler = async (req, res) => {
           pedidoVerificado = pedidosDb[0];
         } else {
           // Respaldo seguro usando RPC SECURITY DEFINER si falta SERVICE_ROLE_KEY
-          const resRpc = await fetch(`${baseUrl}/rest/v1/rpc/obtener_descargas_pedido`, {
+          const resRpc = await fetchConTimeout(`${baseUrl}/rest/v1/rpc/obtener_descargas_pedido`, {
             method: "POST",
             headers: {
               "Content-Type": "application/json",
@@ -764,7 +781,7 @@ async function procesarAprobacionMercadoPagoServer({
 
   // 0. Validación estricta del monto abonado contra el total oficial del pedido en Supabase
   try {
-    const checkMontosRes = await fetch(
+    const checkMontosRes = await fetchConTimeout(
       `${baseUrl}/rest/v1/pedidos?codigo=eq.${encodeURIComponent(codigoPedido)}&select=id,total,moneda,estado`,
       {
         headers: {
@@ -804,7 +821,7 @@ async function procesarAprobacionMercadoPagoServer({
 
   // 1. Marcar como completada vía RPC segura o PATCH directo
   try {
-    const rpcRes = await fetch(`${baseUrl}/rest/v1/rpc/marcar_pedido_completado_mp`, {
+    const rpcRes = await fetchConTimeout(`${baseUrl}/rest/v1/rpc/marcar_pedido_completado_mp`, {
       method: "POST",
       headers: {
         "Content-Type": "application/json",
@@ -825,7 +842,7 @@ async function procesarAprobacionMercadoPagoServer({
 
   if (!actualizado) {
     try {
-      const patchRes = await fetch(`${baseUrl}/rest/v1/pedidos?codigo=eq.${encodeURIComponent(codigoPedido)}`, {
+      const patchRes = await fetchConTimeout(`${baseUrl}/rest/v1/pedidos?codigo=eq.${encodeURIComponent(codigoPedido)}`, {
         method: "PATCH",
         headers: {
           "Content-Type": "application/json",
@@ -849,7 +866,7 @@ async function procesarAprobacionMercadoPagoServer({
   let yaEnviado = false;
   try {
     const fechaEnvio = new Date().toLocaleString("es-AR", { timeZone: "America/Argentina/Buenos_Aires" });
-    const lockRes = await fetch(
+    const lockRes = await fetchConTimeout(
       `${baseUrl}/rest/v1/pedidos?codigo=eq.${encodeURIComponent(codigoPedido)}&archivos_enviados=eq.false`,
       {
         method: "PATCH",
@@ -869,7 +886,7 @@ async function procesarAprobacionMercadoPagoServer({
     if (lockRes.ok) {
       const lockedRows = await lockRes.json();
       if (Array.isArray(lockedRows) && lockedRows.length > 0) {
-        const pedRes = await fetch(
+        const pedRes = await fetchConTimeout(
           `${baseUrl}/rest/v1/pedidos?codigo=eq.${encodeURIComponent(codigoPedido)}&select=id,codigo,cliente_nombre,cliente_email,total,metodo_pago,pedido_items(producto_id,nombre,precio,cantidad,archivo_url,archivo_specs_url,link_archivos,link_video)`,
           {
             headers: {
@@ -902,7 +919,7 @@ async function procesarAprobacionMercadoPagoServer({
                 emailEnviado = true;
               } else {
                 // Revertir lock si fue simulado o no salió
-                await fetch(`${baseUrl}/rest/v1/pedidos?codigo=eq.${encodeURIComponent(codigoPedido)}`, {
+                await fetchConTimeout(`${baseUrl}/rest/v1/pedidos?codigo=eq.${encodeURIComponent(codigoPedido)}`, {
                   method: "PATCH",
                   headers: {
                     "Content-Type": "application/json",
@@ -910,11 +927,11 @@ async function procesarAprobacionMercadoPagoServer({
                     "Authorization": `Bearer ${supabaseKey}`
                   },
                   body: JSON.stringify({ archivos_enviados: false, fecha_envio_archivos: null })
-                }).catch(() => {});
+                }).catch(eRev => console.warn("[MP Email] Error revirtiendo lock:", eRev.message));
               }
             } catch (emailErr) {
               console.warn(`[MP Email] Error enviando correo para ${codigoPedido}:`, emailErr.message);
-              await fetch(`${baseUrl}/rest/v1/pedidos?codigo=eq.${encodeURIComponent(codigoPedido)}`, {
+              await fetchConTimeout(`${baseUrl}/rest/v1/pedidos?codigo=eq.${encodeURIComponent(codigoPedido)}`, {
                 method: "PATCH",
                 headers: {
                   "Content-Type": "application/json",
@@ -922,13 +939,13 @@ async function procesarAprobacionMercadoPagoServer({
                   "Authorization": `Bearer ${supabaseKey}`
                 },
                 body: JSON.stringify({ archivos_enviados: false, fecha_envio_archivos: null })
-              }).catch(() => {});
+              }).catch(eRev => console.warn("[MP Email] Error revirtiendo lock:", eRev.message));
             }
           }
         }
       } else {
         // Verificar si ya estaba marcado como enviado previamente
-        const checkRes = await fetch(
+        const checkRes = await fetchConTimeout(
           `${baseUrl}/rest/v1/pedidos?codigo=eq.${encodeURIComponent(codigoPedido)}&select=archivos_enviados`,
           {
             headers: {
@@ -962,3 +979,5 @@ module.exports.obtenerUrlTiendaSegura = obtenerUrlTiendaSegura;
 module.exports.aplicarCorsSeguro = aplicarCorsSeguro;
 module.exports.verificarRateLimitIp = verificarRateLimitIp;
 module.exports.esHostTiendaPermitido = esHostTiendaPermitido;
+module.exports.SUPABASE_URL_DEFAULT = SUPABASE_URL_DEFAULT;
+module.exports.fetchConTimeout = fetchConTimeout;

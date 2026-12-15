@@ -219,10 +219,62 @@ function renderCartelDificultadProducto(valor) {
   `;
 }
 
+/**
+ * Ejecuta fetch en navegador con timeout explícito para evitar esperas colgadas ante red lenta.
+ */
+async function fetchConTimeout(url, options = {}, timeoutMs = 15000) {
+  if (typeof AbortController === "undefined") {
+    return fetch(url, options);
+  }
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), timeoutMs);
+  try {
+    return await fetch(url, { ...options, signal: controller.signal });
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+/**
+ * Devuelve únicamente las URLs de imagen seguras de un molde (portada o carrusel).
+ */
+function obtenerImagenesSegurasProducto(producto) {
+  if (!producto) return [];
+  const lista = (Array.isArray(producto.imagenes) && producto.imagenes.length > 0)
+    ? producto.imagenes
+    : (producto.imagen ? [producto.imagen] : []);
+  return lista.filter(esUrlSegura);
+}
+
+/**
+ * Puebla los selectores de nivel de dificultad desde NIVELES_DIFICULTAD (fuente única).
+ */
+function renderSelectsDificultad() {
+  const niveles = Object.values(NIVELES_DIFICULTAD);
+  const opcionesHtml = niveles
+    .map(n => `<option value="${escaparHTML(n.clave)}">${escaparHTML(n.etiqueta)}</option>`)
+    .join("");
+
+  const selectFiltro = document.getElementById("catalogo-dificultad");
+  if (selectFiltro) {
+    selectFiltro.innerHTML = `<option value="todas">Todos los niveles</option>${opcionesHtml}`;
+    selectFiltro.value = filtrosCatalogo.dificultad || "todas";
+  }
+
+  const selectAdmin = document.getElementById("producto-dificultad");
+  if (selectAdmin) {
+    const valorPrevio = normalizarDificultad(selectAdmin.value);
+    selectAdmin.innerHTML = `<option value="">Sin especificar (no mostrar etiqueta)</option>${opcionesHtml}`;
+    selectAdmin.value = valorPrevio;
+  }
+}
+
 // Variables globales del estado de nuestra tienda
 let productos = [];
 let carrito = [];
 let pedidos = [];
+// Cache temporal para reutilizar una orden ya guardada en Supabase si falla MP y el cliente reintenta
+let ordenMpPendienteCache = null;
 
 // Estados de filtrado y búsqueda reactiva
 let filtrosCatalogo = {
@@ -477,6 +529,7 @@ document.addEventListener("DOMContentLoaded", () => {
     cargarCategorias();
     cargarDatosBancarios();
     actualizarCategoriasUI();
+    renderSelectsDificultad();
     renderCatalogo();
     renderCarrito();
     renderAdmin();
@@ -2061,9 +2114,7 @@ function verDetalleProductoInterno(productoId) {
   const precioFinal = esGratis ? 0 : (tieneDescuento ? producto.precioPromo : producto.precio);
   const precioTransferencia = esGratis ? 0 : Math.round(precioFinal * 0.90);
 
-  const imgsProducto = (Array.isArray(producto.imagenes) && producto.imagenes.length > 0)
-    ? producto.imagenes
-    : (producto.imagen ? [producto.imagen] : []);
+  const imgsProducto = obtenerImagenesSegurasProducto(producto);
   imagenesDetalleActuales = imgsProducto;
   indiceImagenDetalleActual = 0;
 
@@ -2162,15 +2213,15 @@ function verDetalleProductoInterno(productoId) {
 
       <div class="product-detail-actions">
         ${esGratis ? `
-          <button class="btn btn-free-download" style="font-size: 1.05rem; padding: 0.85rem 1.75rem; flex: 1;" onclick="abrirModalMoldeGratis(${producto.id})">
+          <button type="button" class="btn btn-free-download" style="font-size: 1.05rem; padding: 0.85rem 1.75rem; flex: 1;" onclick="abrirModalMoldeGratis(${producto.id})">
             <i data-lucide="gift" class="ui-icon"></i> Descargar Gratis Ahora
           </button>
         ` : `
-          <button class="btn btn-primary" style="font-size: 1.05rem; padding: 0.85rem 1.75rem; flex: 1;" onclick="agregarAlCarrito(${producto.id})">
+          <button type="button" class="btn btn-primary" style="font-size: 1.05rem; padding: 0.85rem 1.75rem; flex: 1;" onclick="agregarAlCarrito(${producto.id})">
             <i data-lucide="shopping-bag" class="ui-icon"></i> Agregar al carrito
           </button>
         `}
-        <button class="btn btn-secondary" style="font-size: 0.95rem; padding: 0.85rem 1.25rem;" onclick="cambiarVista('catalogo')">
+        <button type="button" class="btn btn-secondary" style="font-size: 0.95rem; padding: 0.85rem 1.25rem;" onclick="cambiarVista('catalogo')">
           <i data-lucide="arrow-left" class="ui-icon"></i> Volver
         </button>
       </div>
@@ -2247,7 +2298,8 @@ function filtrarCatalogoPorDificultad(nuevoNivel) {
   renderCatalogo();
 }
 
-function restablecerFiltrosCatalogo() {
+function restablecerFiltrosCatalogo(opciones = {}) {
+  const { renderizar = true } = opciones;
   filtrosCatalogo.busqueda = "";
   filtrosCatalogo.categoria = "todas";
   filtrosCatalogo.dificultad = "todas";
@@ -2260,7 +2312,9 @@ function restablecerFiltrosCatalogo() {
   if (selectDif) selectDif.value = "todas";
 
   renderCategoriasChips();
-  renderCatalogo();
+  if (renderizar) {
+    renderCatalogo();
+  }
 }
 
 function cambiarOrdenCatalogo(nuevoOrden) {
@@ -2276,6 +2330,12 @@ function renderCatalogoInterno() {
   const catalogoGrid = document.getElementById("catalogo-grid");
   const contadorEl = document.getElementById("catalogo-counter");
   if (!catalogoGrid) return;
+
+  // Evitar desfasaje visual si el navegador restauró otra opción del select tras recargar
+  const selectDif = document.getElementById("catalogo-dificultad");
+  if (selectDif && selectDif.value !== filtrosCatalogo.dificultad) {
+    selectDif.value = filtrosCatalogo.dificultad || "todas";
+  }
 
   const topProducto = obtenerProductoMasVendido();
 
@@ -2355,7 +2415,7 @@ function renderCatalogoInterno() {
       <div style="grid-column: 1 / -1; text-align: center; padding: 3rem 1.5rem; background: var(--bg-card); border-radius: var(--radius); border: 1px dashed var(--border);">
         <div style="margin-bottom: 0.6rem;"><i data-lucide="search-x" class="ui-icon-lg" style="color: var(--text-muted); width: 3rem; height: 3rem;"></i></div>
         <h3>No encontramos moldes con ese criterio</h3>
-        <p style="color: var(--text-muted); margin: 0.5rem 0 1.25rem 0;">Prueba usando otras palabras o restableciendo los filtros de categoría.</p>
+        <p style="color: var(--text-muted); margin: 0.5rem 0 1.25rem 0;">Prueba usando otras palabras o restableciendo los filtros de categoría o nivel.</p>
         <button type="button" class="btn btn-secondary btn-sm" onclick="restablecerFiltrosCatalogo()">
           <i data-lucide="rotate-ccw" class="ui-icon"></i> Restablecer búsqueda y filtros
         </button>
@@ -2372,9 +2432,7 @@ function renderCatalogoInterno() {
     const tieneDescuento = !esGratis && producto.enPromo && producto.precioPromo > 0;
     const esMasVendido = topProducto && topProducto.id === producto.id && topProducto.unidades > 0;
 
-    const imgs = (Array.isArray(producto.imagenes) && producto.imagenes.length > 0)
-      ? producto.imagenes
-      : (producto.imagen ? [producto.imagen] : []);
+    const imgs = obtenerImagenesSegurasProducto(producto);
 
     return `
       <article class="product-card ${esMasVendido ? 'card-bestseller' : ''} ${esGratis ? 'card-freebie' : ''}">
@@ -2443,11 +2501,11 @@ function renderCatalogoInterno() {
         </div>
 
         ${esGratis ? `
-          <button class="btn btn-free-download btn-block" onclick="abrirModalMoldeGratis(${producto.id})">
+          <button type="button" class="btn btn-free-download btn-block" onclick="abrirModalMoldeGratis(${producto.id})">
             <i data-lucide="gift" class="ui-icon"></i> Obtener Gratis
           </button>
         ` : `
-          <button class="btn btn-primary btn-block" onclick="agregarAlCarrito(${producto.id})">
+          <button type="button" class="btn btn-primary btn-block" onclick="agregarAlCarrito(${producto.id})">
             <i data-lucide="shopping-bag" class="ui-icon"></i> Agregar al carrito
           </button>
         `}
@@ -2554,7 +2612,7 @@ function renderCarritoInterno() {
         <div class="cart-empty-icon"><i data-lucide="shopping-bag" style="width: 3.5rem; height: 3.5rem; color: var(--primary);"></i></div>
         <h3>Tu carrito está vacío</h3>
         <p style="color: var(--text-muted); margin: 0.5rem 0 1.5rem 0;">No has seleccionado ningún molde todavía.</p>
-        <button class="btn btn-primary" onclick="cambiarVista('catalogo')"><i data-lucide="scissors" class="ui-icon"></i> Ver Catálogo de Moldes</button>
+        <button type="button" class="btn btn-primary" onclick="cambiarVista('catalogo')"><i data-lucide="scissors" class="ui-icon"></i> Ver Catálogo de Moldes</button>
       </div>
     `;
     actualizarIconosLucide();
@@ -2579,9 +2637,9 @@ function renderCarritoInterno() {
 
               <!-- Control de cantidad de copias -->
               <div class="cart-item-qty">
-                <button class="qty-btn" title="Restar una copia" onclick="cambiarCantidad(${item.id}, -1)">−</button>
+                <button type="button" class="qty-btn" title="Restar una copia" onclick="cambiarCantidad(${item.id}, -1)">−</button>
                 <span class="qty-value">${item.cantidad}</span>
-                <button class="qty-btn" title="Sumar una copia" onclick="cambiarCantidad(${item.id}, 1)">+</button>
+                <button type="button" class="qty-btn" title="Sumar una copia" onclick="cambiarCantidad(${item.id}, 1)">+</button>
               </div>
 
               <!-- Subtotal por molde -->
@@ -2590,7 +2648,7 @@ function renderCarritoInterno() {
               </div>
 
               <!-- Botón para eliminar -->
-              <button class="btn btn-danger btn-sm" title="Quitar molde" onclick="eliminarDelCarrito(${item.id})">
+              <button type="button" class="btn btn-danger btn-sm" title="Quitar molde" onclick="eliminarDelCarrito(${item.id})">
                 <i data-lucide="trash-2" class="ui-icon"></i>
               </button>
             </div>
@@ -2617,11 +2675,11 @@ function renderCarritoInterno() {
           <span class="summary-total-monto">$${formatearPrecio(sumaTotal)}</span>
         </div>
 
-        <button class="btn btn-success btn-block" style="margin-top: 1.25rem; font-size: 1.05rem;" onclick="abrirCheckout()">
+        <button type="button" class="btn btn-success btn-block" style="margin-top: 1.25rem; font-size: 1.05rem;" onclick="abrirCheckout()">
           <i data-lucide="credit-card" class="ui-icon"></i> Finalizar Compra
         </button>
 
-        <button class="btn btn-secondary btn-block btn-sm" style="margin-top: 0.6rem;" onclick="cambiarVista('catalogo')">
+        <button type="button" class="btn btn-secondary btn-block btn-sm" style="margin-top: 0.6rem;" onclick="cambiarVista('catalogo')">
           <i data-lucide="arrow-left" class="ui-icon"></i> Continuar viendo moldes
         </button>
 
@@ -2805,7 +2863,29 @@ async function confirmarPedido() {
   let moneda = "ARS";
   const sumaTotal = esTransferencia ? Math.round(calcularTotalCarrito("ARS") * 0.90) : calcularTotalCarrito("ARS");
   const fechaActual = obtenerFechaLocalHoraTexto(new Date());
-  const codigoPedido = generarCodigoPedido("ORD");
+  const supabaseActivo = typeof estaSupabaseConfigurado === "function" && estaSupabaseConfigurado();
+  const esMpDirecto = esMercadoPago && !numeroOperacion && !archivoComprobanteSeleccionado;
+  const fingerprintOrden = esMpDirecto
+    ? JSON.stringify({
+      metodo: metodoPagoCheckout,
+      email: emailComprador,
+      nombre,
+      telefono: telefono || "No especificado",
+      total: sumaTotal,
+      items: carrito.map(i => ({ id: i.id, c: i.cantidad, p: i.precio }))
+    })
+    : "";
+
+  const reutilizandoOrdenMp = Boolean(
+    esMpDirecto &&
+    ordenMpPendienteCache &&
+    ordenMpPendienteCache.fingerprint === fingerprintOrden &&
+    ordenMpPendienteCache.guardadoNube
+  );
+
+  const codigoPedido = reutilizandoOrdenMp
+    ? ordenMpPendienteCache.pedido.codigo
+    : generarCodigoPedido("ORD");
 
   // Subida del comprobante optimizado a Supabase Storage con fallback local en Base64
   let comprobanteUrl = null;
@@ -2821,10 +2901,8 @@ async function confirmarPedido() {
       dataUrlFallback = opt.dataUrl;
     }
 
-    if (typeof estaSupabaseConfigurado === "function" && estaSupabaseConfigurado()) {
-      if (typeof supabaseSubirComprobanteTransferencia === "function") {
-        comprobanteUrl = await supabaseSubirComprobanteTransferencia(archivoParaSubir, codigoPedido);
-      }
+    if (supabaseActivo && typeof supabaseSubirComprobanteTransferencia === "function") {
+      comprobanteUrl = await supabaseSubirComprobanteTransferencia(archivoParaSubir, codigoPedido);
     }
     // Si no está Supabase o falló la subida a Storage, se guarda en Base64 optimizado
     if (!comprobanteUrl) {
@@ -2832,62 +2910,68 @@ async function confirmarPedido() {
     }
   }
 
-  // Creamos el nuevo pedido con snapshot de items y estado pendiente
-  const nuevoPedido = {
-    id: Date.now(),
-    codigo: codigoPedido,
-    fecha: fechaActual,
-    cliente: {
-      nombre: nombre,
-      email: emailComprador,
-      telefono: telefono || "No especificado"
-    },
-    items: carrito.map(item => {
-      const prodOriginal = productos.find(p => p.id === item.id) || {};
-      const itemPrecio = esTransferencia
-        ? Math.round(item.precio * 0.90)
-        : item.precio;
+  // Creamos (o reutilizamos si el intento MP previo ya quedó en Supabase) la orden pendiente
+  const nuevoPedido = reutilizandoOrdenMp
+    ? ordenMpPendienteCache.pedido
+    : {
+      id: Date.now(),
+      codigo: codigoPedido,
+      fecha: fechaActual,
+      cliente: {
+        nombre: nombre,
+        email: emailComprador,
+        telefono: telefono || "No especificado"
+      },
+      items: carrito.map(item => {
+        const prodOriginal = productos.find(p => p.id === item.id) || {};
+        const itemPrecio = esTransferencia
+          ? Math.round(item.precio * 0.90)
+          : item.precio;
 
-      return {
-        id: item.id,
-        nombre: item.nombre,
-        precio: itemPrecio,
-        cantidad: item.cantidad,
-        archivoUrl: prodOriginal.archivoUrl || null,
-        archivoSpecsUrl: prodOriginal.archivoSpecsUrl || null,
-        linkArchivos: prodOriginal.linkArchivos || prodOriginal.archivoUrl || "",
-        linkVideo: prodOriginal.linkVideo || ""
-      };
-    }),
-    total: sumaTotal,
-    moneda: moneda,
-    metodoPago: metodoPagoCheckout,
-    estado: "pendiente", // "pendiente" | "completada" | "cancelada"
-    archivosEnviados: false,
-    fechaEnvioArchivos: null,
-    comprobanteUrl: comprobanteUrl || null,
-    numeroOperacion: numeroOperacion || null
-  };
+        return {
+          id: item.id,
+          nombre: item.nombre,
+          precio: itemPrecio,
+          cantidad: item.cantidad,
+          archivoUrl: prodOriginal.archivoUrl || null,
+          archivoSpecsUrl: prodOriginal.archivoSpecsUrl || null,
+          linkArchivos: prodOriginal.linkArchivos || prodOriginal.archivoUrl || "",
+          linkVideo: prodOriginal.linkVideo || ""
+        };
+      }),
+      total: sumaTotal,
+      moneda: moneda,
+      metodoPago: metodoPagoCheckout,
+      estado: "pendiente", // "pendiente" | "completada" | "cancelada"
+      archivosEnviados: false,
+      fechaEnvioArchivos: null,
+      comprobanteUrl: comprobanteUrl || null,
+      numeroOperacion: numeroOperacion || null
+    };
 
+  pedidos = pedidos.filter(p => p.codigo !== nuevoPedido.codigo);
   pedidos.unshift(nuevoPedido);
   guardarPedidosEnStorage();
 
-  // Sincronización en la nube con Supabase si está configurado
-  const supabaseActivo = typeof estaSupabaseConfigurado === "function" && estaSupabaseConfigurado();
+  // Sincronización en la nube con Supabase si está configurado (omite duplicar si se reutiliza orden MP)
   let guardadoNube = true;
   if (supabaseActivo) {
-    guardadoNube = false;
-    try {
-      guardadoNube = Boolean(await supabaseCrearPedido(nuevoPedido));
-      guardarPedidosEnStorage();
-    } catch (err) {
-      console.warn("[Supabase] No se pudo guardar pedido en la nube:", err);
+    if (reutilizandoOrdenMp) {
+      guardadoNube = true;
+    } else {
       guardadoNube = false;
+      try {
+        guardadoNube = Boolean(await supabaseCrearPedido(nuevoPedido));
+        guardarPedidosEnStorage();
+      } catch (err) {
+        console.warn("[Supabase] No se pudo guardar pedido en la nube:", err);
+        guardadoNube = false;
+      }
     }
   }
 
   // Si eligió Mercado Pago sin ingresar comprobante manual, iniciamos el Checkout Pro oficial
-  if (esMercadoPago && !numeroOperacion && !archivoComprobanteSeleccionado) {
+  if (esMpDirecto) {
     const revertirOrdenLocalFallida = () => {
       pedidos = pedidos.filter(p => p.codigo !== nuevoPedido.codigo);
       guardarPedidosEnStorage();
@@ -2897,6 +2981,7 @@ async function confirmarPedido() {
       (window.location.protocol === "file:" || !supabaseActivo);
 
     if (supabaseActivo && !guardadoNube) {
+      ordenMpPendienteCache = null;
       revertirOrdenLocalFallida();
       mostrarToast("No se pudo registrar tu pedido antes de ir a Mercado Pago. Por favor intenta nuevamente.", "error", 5000);
       if (typeof mostrarAlerta === "function") {
@@ -2919,9 +3004,10 @@ async function confirmarPedido() {
     }
 
     let mensajeErrorMp = null;
+    let statusErrorMp = 0;
     try {
       mostrarToast("Conectando con pasarela segura de Mercado Pago...");
-      const resPref = await fetch("/api/crear-preferencia", {
+      const resPref = await fetchConTimeout("/api/crear-preferencia", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
@@ -2934,6 +3020,7 @@ async function confirmarPedido() {
       if (resPref.ok) {
         const dataPref = await resPref.json();
         if (dataPref && dataPref.init_point) {
+          ordenMpPendienteCache = null;
           sessionStorage.setItem("cose_mp_pending_order", nuevoPedido.codigo);
           // Redirigir directamente a la pantalla oficial de Mercado Pago
           window.location.href = dataPref.init_point;
@@ -2941,6 +3028,7 @@ async function confirmarPedido() {
         }
         mensajeErrorMp = "Mercado Pago no devolvió el enlace de pago. Por favor intenta nuevamente.";
       } else {
+        statusErrorMp = resPref.status;
         const es404Localhost = resPref.status === 404 &&
           (window.location.hostname === "localhost" || window.location.hostname === "127.0.0.1");
         if (!es404Localhost && !esEntornoLocalSinApi) {
@@ -2966,6 +3054,16 @@ async function confirmarPedido() {
     }
 
     if (mensajeErrorMp) {
+      // Conservar la orden en caché si ya existe en Supabase (y no fue 404/409) para evitar duplicados al reintentar
+      if (guardadoNube && statusErrorMp !== 404 && statusErrorMp !== 409) {
+        ordenMpPendienteCache = {
+          fingerprint: fingerprintOrden,
+          pedido: nuevoPedido,
+          guardadoNube: true
+        };
+      } else {
+        ordenMpPendienteCache = null;
+      }
       revertirOrdenLocalFallida();
       mostrarToast(mensajeErrorMp, "error", 5000);
       if (typeof mostrarAlerta === "function") {
@@ -2979,6 +3077,7 @@ async function confirmarPedido() {
       return;
     }
   }
+  ordenMpPendienteCache = null;
 
   // Vaciamos el carrito tras finalizar la orden
   carrito = [];
@@ -3035,7 +3134,7 @@ async function procesarRetornoMercadoPago() {
   // 1. Verificación segura en backend contra API de Mercado Pago (también marca completada y dispara email en servidor)
   if (paymentId && codigoOrden) {
     try {
-      const respVerif = await fetch(`/api/verificar-pago?payment_id=${encodeURIComponent(paymentId)}&codigo=${encodeURIComponent(codigoOrden)}`);
+      const respVerif = await fetchConTimeout(`/api/verificar-pago?payment_id=${encodeURIComponent(paymentId)}&codigo=${encodeURIComponent(codigoOrden)}`);
       if (respVerif.ok) {
         const dataVerif = await respVerif.json();
         if (dataVerif && dataVerif.verified) {
@@ -3059,7 +3158,9 @@ async function procesarRetornoMercadoPago() {
         verificado = true;
         estadoPago = "approved";
       }
-    } catch (e) {}
+    } catch (e) {
+      console.warn("[Mercado Pago] Error consultando respaldo de descargas en Supabase:", e.message || e);
+    }
   }
 
   // Si no hay Supabase configurado (modo local/demo), se acepta si coincide la orden en memoria
@@ -3305,7 +3406,7 @@ function mostrarModalConfirmacion(pedido) {
         <p style="font-size: 0.85rem; color: #166534; margin-bottom: 0.75rem;">
           Podés descargar tus moldes en PDF y especificaciones directamente desde la tienda ahora mismo:
         </p>
-        <button type="button" class="btn btn-primary btn-block" onclick="abrirModalMisDescargasConPedido('${escaparHTML(pedido.codigo || '')}', '${escaparHTML((pedido.cliente && pedido.cliente.email) || '')}')">
+        <button type="button" class="btn btn-primary btn-block" data-codigo="${escaparHTML(pedido.codigo || '')}" data-email="${escaparHTML((pedido.cliente && pedido.cliente.email) || '')}" onclick="abrirModalMisDescargasConPedido(this.dataset.codigo, this.dataset.email)">
           <i data-lucide="download" class="ui-icon"></i> Descargar mis moldes ahora
         </button>
       </div>
@@ -3400,19 +3501,6 @@ startxref
   } catch (error) {
     mostrarToast("No se pudo generar la descarga en este navegador.");
   }
-}
-
-/**
- * Lee un archivo File seleccionado en el input y lo convierte a DataURL base64 (para modo local o respaldo)
- */
-function leerArchivoComoDataURL(file) {
-  return new Promise((resolve) => {
-    if (!file) return resolve(null);
-    const reader = new FileReader();
-    reader.onload = (e) => resolve(e.target.result);
-    reader.onerror = () => resolve(null);
-    reader.readAsDataURL(file);
-  });
 }
 
 /**
@@ -3795,14 +3883,7 @@ async function guardarProducto(evento) {
     }
 
     resetearFormulario();
-    filtrosCatalogo.categoria = "todas";
-    filtrosCatalogo.dificultad = "todas";
-    filtrosCatalogo.busqueda = "";
-    const inputBusq = document.getElementById("catalogo-busqueda");
-    if (inputBusq) inputBusq.value = "";
-    const selectDif = document.getElementById("catalogo-dificultad");
-    if (selectDif) selectDif.value = "todas";
-    renderCategoriasChips();
+    restablecerFiltrosCatalogo({ renderizar: false });
     renderAdmin();
     renderCatalogo();
     if (typeof renderCatalogoAdmin === "function") renderCatalogoAdmin();
@@ -3834,6 +3915,7 @@ function editarProducto(id) {
   }
 
   if (document.getElementById("producto-dificultad")) {
+    renderSelectsDificultad();
     document.getElementById("producto-dificultad").value = normalizarDificultad(producto.dificultad);
   }
 
@@ -4153,21 +4235,23 @@ function renderPedidosAdmin() {
       }
     }
 
+    const fechaTexto = String(pedido.fecha || "");
+
     // 3. Filtro por fecha específica (input date: YYYY-MM-DD -> DD/MM/YYYY)
     if (filtrosAdmin.fechaEspecifica) {
       const partes = filtrosAdmin.fechaEspecifica.split("-");
       if (partes.length === 3) {
         const fechaTarget = `${partes[2]}/${partes[1]}/${partes[0]}`;
-        if (!pedido.fecha.startsWith(fechaTarget)) {
+        if (!fechaTexto.startsWith(fechaTarget)) {
           return false;
         }
       }
     } else if (filtrosAdmin.fechaRapida && filtrosAdmin.fechaRapida !== "todas") {
       // 4. Filtro por fecha rápida (hoy, semana, mes) conforme a la skill local-dates
-      const fechaCorta = pedido.fecha.split(",")[0].trim();
+      const fechaCorta = fechaTexto.split(",")[0].trim();
       const partesFecha = fechaCorta.split("/").map(Number);
 
-      if (partesFecha.length === 3) {
+      if (partesFecha.length === 3 && !partesFecha.some(isNaN)) {
         // Construcción segura en hora local sin desvío UTC
         const fechaOrden = new Date(partesFecha[2], partesFecha[1] - 1, partesFecha[0]);
         const hoyInicio = new Date(hoy.getFullYear(), hoy.getMonth(), hoy.getDate());
@@ -4186,6 +4270,8 @@ function renderPedidosAdmin() {
             return false;
           }
         }
+      } else {
+        return false;
       }
     }
 
@@ -4219,10 +4305,10 @@ function renderPedidosAdmin() {
     let accionesHtml = "";
     if (pedido.estado === "pendiente") {
       accionesHtml = `
-        <button class="btn-action btn-action-complete" onclick="aprobarTransferenciaYEnviarArchivos(${pedido.id})" title="Confirmar transferencia bancaria, habilitar descargas y enviar correo automático">
+        <button type="button" class="btn-action btn-action-complete" onclick="aprobarTransferenciaYEnviarArchivos(${pedido.id})" title="Confirmar transferencia bancaria, habilitar descargas y enviar correo automático">
           <i data-lucide="check-circle-2" class="ui-icon"></i> ✓ Aprobar y Enviar Moldes
         </button>
-        <button class="btn-action btn-action-cancel" onclick="cambiarEstadoPedido(${pedido.id}, 'cancelada')" title="Cancelar pedido por falta de transferencia">
+        <button type="button" class="btn-action btn-action-cancel" onclick="cambiarEstadoPedido(${pedido.id}, 'cancelada')" title="Cancelar pedido por falta de transferencia">
           <i data-lucide="x-circle" class="ui-icon"></i> Cancelar
         </button>
       `;
@@ -4245,19 +4331,19 @@ function renderPedidosAdmin() {
 
       accionesHtml = `
         ${botonEnvio}
-        <button class="btn-action btn-action-pending" onclick="cambiarEstadoPedido(${pedido.id}, 'pendiente')" title="Volver a estado pendiente de revisión">
+        <button type="button" class="btn-action btn-action-pending" onclick="cambiarEstadoPedido(${pedido.id}, 'pendiente')" title="Volver a estado pendiente de revisión">
           <i data-lucide="clock" class="ui-icon"></i> Volver a Pendiente
         </button>
-        <button class="btn-action btn-action-cancel" onclick="cambiarEstadoPedido(${pedido.id}, 'cancelada')" title="Cancelar compra">
+        <button type="button" class="btn-action btn-action-cancel" onclick="cambiarEstadoPedido(${pedido.id}, 'cancelada')" title="Cancelar compra">
           <i data-lucide="x-circle" class="ui-icon"></i> Cancelar
         </button>
       `;
     } else if (pedido.estado === "cancelada") {
       accionesHtml = `
-        <button class="btn-action btn-action-pending" onclick="cambiarEstadoPedido(${pedido.id}, 'pendiente')" title="Reactivar pedido a pendiente">
+        <button type="button" class="btn-action btn-action-pending" onclick="cambiarEstadoPedido(${pedido.id}, 'pendiente')" title="Reactivar pedido a pendiente">
           <i data-lucide="rotate-ccw" class="ui-icon"></i> Reactivar
         </button>
-        <button class="btn-action btn-action-cancel" onclick="eliminarPedido(${pedido.id})" title="Eliminar registro definitivamente">
+        <button type="button" class="btn-action btn-action-cancel" onclick="eliminarPedido(${pedido.id})" title="Eliminar registro definitivamente">
           <i data-lucide="trash-2" class="ui-icon"></i> Borrar
         </button>
       `;
@@ -4835,8 +4921,9 @@ function renderCatalogoAdmin() {
   const idEdicionActiva = Number(document.getElementById("producto-id")?.value) || null;
 
   contenedor.innerHTML = moldesFiltrados.map(producto => {
-    const tieneFotos = Array.isArray(producto.imagenes) && producto.imagenes.length > 0;
-    const fotoPrincipal = tieneFotos ? producto.imagenes[0] : (producto.imagen || "");
+    const imgsAdmin = obtenerImagenesSegurasProducto(producto);
+    const tieneFotos = imgsAdmin.length > 0;
+    const fotoPrincipal = imgsAdmin[0] || "";
     const esGratis = Boolean(producto.esGratuito || producto.precio === 0);
     const precioFinal = (producto.enPromo && Number(producto.precioPromo) > 0)
       ? Number(producto.precioPromo)
@@ -4854,9 +4941,9 @@ function renderCatalogoAdmin() {
           ` : `
             <span class="admin-inventory-thumb-icon">${renderIconoMolde(producto.icono)}</span>
           `}
-          ${tieneFotos && producto.imagenes.length > 1 ? `
-            <span class="admin-inventory-photo-count" title="${producto.imagenes.length} fotos cargadas">
-              <i data-lucide="camera" style="width: 10px; height: 10px;"></i>${producto.imagenes.length}
+          ${tieneFotos && imgsAdmin.length > 1 ? `
+            <span class="admin-inventory-photo-count" title="${imgsAdmin.length} fotos cargadas">
+              <i data-lucide="camera" style="width: 10px; height: 10px;"></i>${imgsAdmin.length}
             </span>
           ` : ''}
         </div>
@@ -5385,7 +5472,7 @@ async function enviarCorreoConfirmacion(pedido) {
     const headers = { "Content-Type": "application/json" };
     if (tokenAdmin) headers["Authorization"] = `Bearer ${tokenAdmin}`;
 
-    const res = await fetch("/api/enviar-email", {
+    const res = await fetchConTimeout("/api/enviar-email", {
       method: "POST",
       headers,
       body: JSON.stringify({
@@ -6021,7 +6108,7 @@ async function enviarMoldesManualDesdeAdmin() {
       });
     }
 
-    const res = await fetch("/api/enviar-email", {
+    const res = await fetchConTimeout("/api/enviar-email", {
       method: "POST",
       headers: {
         "Content-Type": "application/json",

@@ -276,7 +276,11 @@ CREATE POLICY "Gestión completa de administradores"
 -- Solo el correo maestro oficial obtiene superadmin inmediato.
 -- Cualquier otra cuenta que se registre queda pendiente de aprobación manual (aprobado = FALSE).
 CREATE OR REPLACE FUNCTION public.handle_nuevo_usuario_admin()
-RETURNS TRIGGER AS $$
+RETURNS TRIGGER
+LANGUAGE plpgsql
+SECURITY DEFINER
+SET search_path = public
+AS $$
 BEGIN
   IF LOWER(NEW.email) = 'cosecongiu@gmail.com' THEN
     INSERT INTO public.administradores (user_id, email, rol, aprobado, notas)
@@ -293,7 +297,7 @@ BEGIN
   END IF;
   RETURN NEW;
 END;
-$$ LANGUAGE plpgsql SECURITY DEFINER;
+$$;
 
 DROP TRIGGER IF EXISTS on_auth_user_created_admin ON auth.users;
 CREATE TRIGGER on_auth_user_created_admin

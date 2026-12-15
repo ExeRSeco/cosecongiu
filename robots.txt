@@ -1,6 +1,5 @@
 User-agent: *
 Allow: /
-Disallow: /#view-admin
-Disallow: /#view-admin-login
+Disallow: /api/
 
-Sitemap: https://cosecongiu.com/sitemap.xml
+Sitemap: https://cosecongiu.vercel.app/sitemap.xml
