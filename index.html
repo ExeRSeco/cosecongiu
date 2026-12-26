@@ -38,7 +38,7 @@
   <link href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700;800&display=swap"
     rel="stylesheet">
 
-  <link rel="stylesheet" href="css/styles.css?v=2.11">
+  <link rel="stylesheet" href="css/styles.css?v=2.12">
   <!-- Biblioteca de iconos modernos Lucide (versión fijada) -->
   <script src="https://unpkg.com/lucide@0.460.0" defer></script>
 </head>
@@ -134,7 +134,8 @@
           <div class="toolbar-selects-group">
             <div class="sort-select-wrap">
               <label for="catalogo-dificultad">Nivel:</label>
-              <select id="catalogo-dificultad" onchange="filtrarCatalogoPorDificultad(this.value)" class="filtro-select">
+              <select id="catalogo-dificultad" onchange="filtrarCatalogoPorDificultad(this.value)"
+                class="filtro-select">
                 <option value="todas">Todos los niveles</option>
               </select>
             </div>
@@ -368,7 +369,8 @@
             <span id="admin-user-badge-text">admin</span>
           </div>
           <button type="button" id="btn-admin-enviar-molde" class="btn btn-primary btn-sm"
-            onclick="abrirModalAdminEnviarMolde()" title="Enviar archivos de cualquier molde del catálogo por correo ante un error">
+            onclick="abrirModalAdminEnviarMolde()"
+            title="Enviar archivos de cualquier molde del catálogo por correo ante un error">
             <i data-lucide="send" class="ui-icon"></i> Enviar Moldes por Email
           </button>
           <button type="button" id="btn-status-supabase" class="btn-supabase-status"
@@ -380,17 +382,6 @@
             title="Cerrar sesión de administración">
             <i data-lucide="log-out" class="ui-icon"></i> Cerrar Sesión
           </button>
-        </div>
-      </div>
-
-      <!-- Barra de Búsqueda Global en Panel Admin -->
-      <div class="admin-search-card card">
-        <div class="search-input-wrap">
-          <span class="search-icon"><i data-lucide="search" class="ui-icon"></i></span>
-          <input type="text" id="admin-busqueda" placeholder="Buscar comprador o email..."
-            aria-label="Buscar pedidos por comprador o email" oninput="filtrarAdminPorBusqueda(this.value)">
-          <button type="button" class="btn-clear-search" id="btn-clear-admin-search" onclick="limpiarBusquedaAdmin()"
-            title="Limpiar búsqueda" style="display: none;">✕</button>
         </div>
       </div>
 
@@ -424,359 +415,416 @@
         </div>
       </div>
 
-      <!-- SECCIÓN DE COMPRADORES Y VENTAS EN FORMATO LISTA EXPANDIBLE -->
-      <div class="card admin-orders-card" style="margin-bottom: 2rem;">
-        <div class="admin-list-header">
-          <div>
-            <h3>Listado de Ventas y Compradores: <span id="total-pedidos-count">0</span></h3>
-            <p style="font-size: 0.85rem; color: var(--text-muted); margin-top: 0.2rem;">
-              Haz clic en cualquier pedido para desplegar su detalle completo. Color lateral según estado.
-            </p>
-          </div>
-          <div class="admin-orders-controls">
-            <!-- Filtro rápido de fecha -->
-            <select id="filtro-pedidos-fecha-rapida" onchange="filtrarPedidosAdmin()" class="filtro-select"
-              title="Filtrar por período" aria-label="Filtrar pedidos por período">
-              <option value="todas">Todas las fechas</option>
-              <option value="hoy">Hoy</option>
-              <option value="semana">Últimos 7 días</option>
-              <option value="mes">Este mes</option>
-            </select>
+      <!-- Pestañas de Navegación Interna del Panel Admin -->
+      <div class="admin-tabs-bar" role="tablist" aria-label="Secciones del panel de administración">
+        <button type="button" role="tab" id="tab-btn-ventas" class="admin-tab-btn active" aria-selected="true"
+          aria-controls="admin-panel-ventas" onclick="cambiarTabAdmin('ventas')">
+          <i data-lucide="receipt" class="ui-icon"></i>
+          <span>Ventas y Compradores</span>
+          <span id="admin-tab-badge-pendientes" class="admin-tab-badge warning" style="display: none;"
+            title="Transferencias o pedidos pendientes">0</span>
+        </button>
 
-            <!-- Selector de fecha calendario puntual -->
-            <div class="date-picker-wrap" title="Filtrar por día exacto">
-              <input type="date" id="filtro-pedidos-fecha-input" onchange="filtrarPedidosAdmin()"
-                class="filtro-date-input" aria-label="Filtrar pedidos por fecha exacta">
-            </div>
+        <button type="button" role="tab" id="tab-btn-catalogo" class="admin-tab-btn" aria-selected="false"
+          aria-controls="admin-panel-catalogo" onclick="cambiarTabAdmin('catalogo')">
+          <i data-lucide="scissors" class="ui-icon"></i>
+          <span>Catálogo y Nuevo Molde</span>
+          <span id="admin-tab-badge-catalogo" class="admin-tab-badge muted">0</span>
+        </button>
 
-            <!-- Filtro por estado -->
-            <select id="filtro-pedidos-estado" onchange="filtrarPedidosAdmin()" class="filtro-select"
-              aria-label="Filtrar pedidos por estado">
-              <option value="todos">Todos los estados</option>
-              <option value="pendiente">Solo Pendientes</option>
-              <option value="completada">Solo Completadas</option>
-              <option value="cancelada">Solo Canceladas</option>
-            </select>
-          </div>
-        </div>
+        <button type="button" role="tab" id="tab-btn-banco" class="admin-tab-btn" aria-selected="false"
+          aria-controls="admin-panel-banco" onclick="cambiarTabAdmin('banco')">
+          <i data-lucide="landmark" class="ui-icon"></i>
+          <span>Cuenta Bancaria y Redes</span>
+        </button>
+      </div>
 
-        <!-- Contenedor del listado expandible de ventas -->
-        <div id="lista-admin-pedidos" class="orders-expandable-list">
-          <!-- Tarjetas expandibles renderizadas dinámicamente desde app.js -->
+      <!-- Barra de Búsqueda Contextual del Panel Admin -->
+      <div id="admin-search-card" class="admin-search-card card">
+        <div class="search-input-wrap">
+          <span class="search-icon"><i data-lucide="search" class="ui-icon"></i></span>
+          <input type="text" id="admin-busqueda" placeholder="Buscar pedido, comprador, email o molde..."
+            aria-label="Buscar en administración" oninput="filtrarAdminPorBusqueda(this.value)">
+          <button type="button" class="btn-clear-search" id="btn-clear-admin-search" onclick="limpiarBusquedaAdmin()"
+            title="Limpiar búsqueda" style="display: none;">✕</button>
         </div>
       </div>
 
-      <!-- SECCIÓN DE GESTIÓN DE CATÁLOGO (FORMULARIO Y TABLA) -->
-      <div class="admin-layout">
-        <!-- Columna Lateral: Formulario de moldes + Gestión de Categorías -->
-        <div class="admin-sidebar-col">
-          <!-- Formulario para agregar / editar molde -->
-          <div class="card admin-form-card">
-            <h3 id="admin-form-titulo">Agregar Nuevo Molde</h3>
-            <form id="form-producto" onsubmit="guardarProducto(event)">
-              <input type="hidden" id="producto-id" value="">
-
-              <div class="form-group">
-                <label for="producto-nombre">Nombre del molde o producto:</label>
-                <input type="text" id="producto-nombre" required placeholder="Ej: Bolso Sole Tote Bag">
-              </div>
-
-              <div class="form-row">
-                <div class="form-group">
-                  <div
-                    style="display: flex; align-items: center; justify-content: space-between; margin-bottom: 0.35rem;">
-                    <label for="producto-categoria" style="margin-bottom: 0;">Categoría:</label>
-                    <a href="#admin-seccion-categorias" class="link-manage-cats"
-                      onclick="document.getElementById('nueva-categoria-nombre')?.focus();">
-                      <i data-lucide="settings" style="width: 12px; height: 12px;"></i> Gestionar
-                    </a>
-                  </div>
-                  <select id="producto-categoria" required>
-                    <!-- Las opciones de categorías se inyectan dinámicamente desde app.js -->
-                  </select>
-                </div>
-
-                <div class="form-group">
-                  <label for="producto-icono">Icono representativo:</label>
-                  <select id="producto-icono">
-                    <option value="scissors">Tijeras</option>
-                    <option value="shirt">Prenda / Camisa</option>
-                    <option value="shopping-bag">Bolso / Accesorio</option>
-                    <option value="file-text">Molde en PDF</option>
-                    <option value="sparkles">Destacado / Especial</option>
-                    <option value="layers">Moldería en capas</option>
-                  </select>
-                </div>
-              </div>
-
-              <div class="form-group">
-                <label for="producto-dificultad">Nivel de dificultad del molde:</label>
-                <select id="producto-dificultad">
-                  <option value="">Sin especificar (no mostrar etiqueta)</option>
-                </select>
-                <small class="form-help-text">
-                  Se mostrará como etiqueta en la tarjeta del catálogo y en un cartel destacado con guía aclaratoria dentro del producto.
-                </small>
-              </div>
-
-              <div class="form-group">
-                <label for="producto-descripcion">Descripción detallada del molde:</label>
-                <textarea id="producto-descripcion" rows="5" required spellcheck="true" lang="es" autocorrect="on"
-                  autocapitalize="sentences"
-                  placeholder="Ej: Molde en PDF con guía paso a paso y lista de materiales&#10;• Formato A4 listo para imprimir a tamaño real&#10;• Incluye especificaciones y recomendaciones de costura"></textarea>
-              </div>
-
-              <div class="form-group">
-                <label for="producto-imagen"
-                  style="font-weight: 700; color: var(--primary-dark); display: flex; align-items: center; gap: 0.4rem; margin-bottom: 0.25rem;">
-                  <i data-lucide="images" class="ui-icon-xs"></i> Imágenes del molde:
-                </label>
-                <input type="file" id="producto-imagen" accept="image/*" multiple
-                  onchange="manejarSeleccionImagenesMultiples(this)">
-                <small style="color: var(--text-muted); font-size: 0.8rem; display: block; margin-top: 0.25rem;">
-                  📸 Podés seleccionar una o varias imágenes. Se armará un carrusel interactivo en el catálogo y en el
-                  detalle del producto. La primera foto será la portada.
-                </small>
-                <div id="producto-imagenes-preview-grid" class="admin-images-preview-grid"
-                  style="display: none; margin-top: 0.75rem;"></div>
-              </div>
-
-              <!-- Casilla de Molde Gratuito -->
-              <div class="form-group"
-                style="margin-bottom: 0.85rem; padding: 0.65rem 0.85rem; background: #f0fdf4; border: 1px solid #bbf7d0; border-radius: 8px;">
-                <label
-                  style="display: flex; align-items: center; gap: 0.55rem; cursor: pointer; margin: 0; font-weight: 600; color: #15803d;">
-                  <input type="checkbox" id="producto-es-gratuito" onchange="alternarCamposMoldeGratuito(this.checked)"
-                    aria-label="Marcar como molde gratuito" style="width: 1.15rem; height: 1.15rem; cursor: pointer;">
-                  <span>🎁 Marcar como Molde Gratuito</span>
-                </label>
-              </div>
-
-              <div class="form-row" id="bloque-precios-molde" style="margin-bottom: 0.75rem;">
-                <div class="form-group" style="margin-bottom: 0;">
-                  <label for="producto-precio">Precio normal en ARS *:</label>
-                  <input type="number" id="producto-precio" required min="0" step="1" placeholder="Ej: 2500">
-                </div>
-
-                <div class="form-group" id="bloque-promo-molde" style="margin-bottom: 0;">
-                  <label for="producto-promo">¿Tiene promoción activa?</label>
-                  <select id="producto-promo" onchange="toggleCampoPromo()">
-                    <option value="no">Sin promoción</option>
-                    <option value="10">10% OFF (Descuento del 10%)</option>
-                    <option value="si">Con descuento personalizado</option>
-                  </select>
-                </div>
-
-                <div class="form-group" style="display: none;">
-                  <label for="producto-precio-usd">Precio en USD:</label>
-                  <input type="number" id="producto-precio-usd" min="0" step="0.01" placeholder="Ej: 2.50">
-                </div>
-              </div>
-
-              <div class="form-row" id="grupo-precio-promo" style="display: none;">
-                <div class="form-group">
-                  <label for="producto-precio-promo">Precio promocional en ARS:</label>
-                  <input type="number" id="producto-precio-promo" min="0" step="1" placeholder="Ej: 1900">
-                </div>
-
-                <div class="form-group" style="display: none;">
-                  <label for="producto-precio-promo-usd">Precio promo en USD:</label>
-                  <input type="number" id="producto-precio-promo-usd" min="0" step="0.01" placeholder="Ej: 1.90">
-                </div>
-              </div>
-
-              <!-- Archivos del Molde: Subida Dual de PDFs (Molde + Especificaciones) + Video YouTube -->
-              <div class="admin-pdf-upload-stack"
-                style="display: flex; flex-direction: column; gap: 0.85rem; margin-bottom: 1rem;">
-                <div class="form-group"
-                  style="background: var(--bg-page); padding: 0.95rem; border-radius: 8px; border: 1px solid var(--border); margin-bottom: 0;">
-                  <label for="producto-archivo-file"
-                    style="font-weight: 700; color: var(--primary-dark); display: flex; align-items: center; gap: 0.4rem; margin-bottom: 0.25rem;">
-                    <i data-lucide="file-up" class="ui-icon-xs"></i> 1. Archivo del Molde (PDF):
-                  </label>
-                  <input type="file" id="producto-archivo-file" accept=".pdf,.zip,.rar" style="margin-top: 0.25rem;">
-                  <small style="color: var(--text-muted); font-size: 0.8rem; display: block; margin-top: 0.35rem;">
-                    Molde para imprimir en hojas A4.
-                  </small>
-                  <div id="producto-archivo-info" class="admin-file-loaded-badge" style="display: none;"></div>
-                </div>
-
-                <div class="form-group"
-                  style="background: var(--bg-page); padding: 0.95rem; border-radius: 8px; border: 1px solid var(--border); margin-bottom: 0;">
-                  <label for="producto-specs-file"
-                    style="font-weight: 700; color: var(--primary-dark); display: flex; align-items: center; gap: 0.4rem; margin-bottom: 0.25rem;">
-                    <i data-lucide="file-text" class="ui-icon-xs"></i> 2. Especificaciones y Materiales (PDF):
-                  </label>
-                  <input type="file" id="producto-specs-file" accept=".pdf,.zip,.rar" style="margin-top: 0.25rem;">
-                  <small style="color: var(--text-muted); font-size: 0.8rem; display: block; margin-top: 0.35rem;">
-                    Guía de armado, lista de materiales y recomendaciones.
-                  </small>
-                  <div id="producto-specs-info" class="admin-file-loaded-badge" style="display: none;"></div>
-                </div>
-              </div>
-
-              <div class="form-group" style="margin-bottom: 1rem;">
-                <label for="producto-link-video"
-                  style="font-weight: 700; color: var(--primary-dark); display: flex; align-items: center; gap: 0.4rem; margin-bottom: 0.25rem;">
-                  <i data-lucide="video" class="ui-icon-xs"></i> Video Tutorial en YouTube:
-                </label>
-                <input type="url" id="producto-link-video" placeholder="https://www.youtube.com/watch?v=..."
-                  autocomplete="off">
-                <small style="color: var(--text-muted); font-size: 0.8rem; display: block; margin-top: 0.25rem;">
-                  Enlace al video de YouTube. Se comparte automáticamente al completar la compra o descarga gratuita.
-                </small>
-              </div>
-
-              <div class="form-buttons">
-                <button type="submit" class="btn btn-primary" id="btn-guardar-producto">Guardar Molde</button>
-                <button type="button" class="btn btn-secondary" id="btn-cancelar-edicion" style="display: none;"
-                  onclick="resetearFormulario()">Cancelar Edición</button>
-              </div>
-            </form>
-          </div>
-
-          <!-- Tarjeta de Gestión de Categorías de Moldes -->
-          <div class="card admin-categories-card" id="admin-seccion-categorias">
-            <div class="admin-categories-header">
-              <div class="admin-cat-title-row">
-                <h3>
-                  <i data-lucide="tags" class="ui-icon"></i> Gestión de Categorías
-                </h3>
-                <span class="badge" id="admin-total-categorias-badge">0 categorías</span>
-              </div>
-              <p class="admin-cat-subtitle">
-                Agrega nuevas categorías o elimina las que ya no utilices. Si eliminas una categoría con moldes, estos
-                pasarán a "Otros".
-              </p>
-            </div>
-
-            <!-- Formulario para agregar nueva categoría -->
-            <form id="form-nueva-categoria" onsubmit="event.preventDefault(); agregarNuevaCategoria();"
-              class="admin-add-cat-form">
-              <div class="input-with-btn-row">
-                <input type="text" id="nueva-categoria-nombre"
-                  placeholder="Nombre de categoría (ej: Ropa Infantil, Lencería)..."
-                  aria-label="Nombre de la nueva categoría" required maxlength="40" autocomplete="off">
-                <button type="submit" class="btn btn-primary btn-sm" id="btn-agregar-categoria">
-                  <i data-lucide="plus" class="ui-icon-xs"></i> Agregar
-                </button>
-              </div>
-            </form>
-
-            <!-- Lista de categorías existentes con botón de eliminación -->
-            <div class="admin-cat-list-wrap">
-              <div class="cat-list-label">Categorías activas en el catálogo:</div>
-              <div id="admin-lista-categorias" class="admin-cat-chips-list">
-                <!-- Chips renderizados dinámicamente desde app.js -->
-              </div>
-            </div>
-          </div>
-        </div>
-
-        <!-- Listado de moldes en el inventario -->
-        <div class="card admin-list-card">
+      <!-- PESTAÑA 1: COMPRADORES Y VENTAS (CON FILTROS RÁPIDOS Y PAGINACIÓN) -->
+      <div id="admin-panel-ventas" class="admin-tab-panel active" role="tabpanel" aria-labelledby="tab-btn-ventas">
+        <div class="card admin-orders-card" style="margin-bottom: 2rem;">
           <div class="admin-list-header">
             <div>
-              <h3 style="margin: 0; font-size: 1.15rem;">Moldes en Catálogo (<span id="total-productos-count">0</span>)
-              </h3>
-              <p style="font-size: 0.78rem; color: var(--text-muted); margin: 0.2rem 0 0 0;">
-                Inventario de moldería digital disponible en la tienda
+              <h3>Listado de Ventas y Compradores: <span id="total-pedidos-count">0</span></h3>
+              <p style="font-size: 0.85rem; color: var(--text-muted); margin-top: 0.2rem;">
+                Haz clic en cualquier pedido para desplegar su detalle completo. Color lateral según estado.
               </p>
             </div>
+            <div class="admin-orders-controls">
+              <!-- Filtro rápido de fecha -->
+              <select id="filtro-pedidos-fecha-rapida" onchange="filtrarPedidosAdmin()" class="filtro-select"
+                title="Filtrar por período" aria-label="Filtrar pedidos por período">
+                <option value="todas">Todas las fechas</option>
+                <option value="hoy">Hoy</option>
+                <option value="semana">Últimos 7 días</option>
+                <option value="mes">Este mes</option>
+              </select>
+
+              <!-- Selector de fecha calendario puntual -->
+              <div class="date-picker-wrap" title="Filtrar por día exacto">
+                <input type="date" id="filtro-pedidos-fecha-input" onchange="filtrarPedidosAdmin()"
+                  class="filtro-date-input" aria-label="Filtrar pedidos por fecha exacta">
+              </div>
+
+              <!-- Filtro por estado -->
+              <select id="filtro-pedidos-estado" onchange="filtrarPedidosAdmin()" class="filtro-select"
+                aria-label="Filtrar pedidos por estado">
+                <option value="todos">Todos los estados</option>
+                <option value="pendiente">Solo Pendientes</option>
+                <option value="completada">Solo Completadas</option>
+                <option value="cancelada">Solo Canceladas</option>
+              </select>
+            </div>
           </div>
-          <div id="tabla-admin-productos" class="admin-inventory-list">
-            <!-- Filas renderizadas desde app.js -->
+
+          <!-- Chips rápidos por estado para priorizar pendientes en 1 clic -->
+          <div id="admin-orders-quick-chips" class="admin-orders-quick-chips" aria-label="Filtros rápidos por estado">
+          </div>
+
+          <!-- Contenedor del listado expandible de ventas -->
+          <div id="lista-admin-pedidos" class="orders-expandable-list">
+            <!-- Tarjetas expandibles renderizadas dinámicamente desde app.js -->
+          </div>
+
+          <!-- Barra de paginación de ventas -->
+          <div id="admin-pedidos-paginacion" class="admin-pagination-bar" style="display: none;"></div>
+        </div>
+      </div>
+
+      <!-- PESTAÑA 2: GESTIÓN DE CATÁLOGO (FORMULARIO Y TABLA) -->
+      <div id="admin-panel-catalogo" class="admin-tab-panel" role="tabpanel" aria-labelledby="tab-btn-catalogo"
+        style="display: none;">
+        <div class="admin-layout">
+          <!-- Columna Lateral: Formulario de moldes + Gestión de Categorías -->
+          <div class="admin-sidebar-col">
+            <!-- Formulario para agregar / editar molde -->
+            <div class="card admin-form-card">
+              <h3 id="admin-form-titulo">Agregar Nuevo Molde</h3>
+              <form id="form-producto" onsubmit="guardarProducto(event)">
+                <input type="hidden" id="producto-id" value="">
+
+                <div class="form-group">
+                  <label for="producto-nombre">Nombre del molde o producto:</label>
+                  <input type="text" id="producto-nombre" required placeholder="Ej: Bolso Sole Tote Bag">
+                </div>
+
+                <div class="form-row">
+                  <div class="form-group">
+                    <div
+                      style="display: flex; align-items: center; justify-content: space-between; margin-bottom: 0.35rem;">
+                      <label for="producto-categoria" style="margin-bottom: 0;">Categoría:</label>
+                      <a href="#admin-seccion-categorias" class="link-manage-cats"
+                        onclick="document.getElementById('nueva-categoria-nombre')?.focus();">
+                        <i data-lucide="settings" style="width: 12px; height: 12px;"></i> Gestionar
+                      </a>
+                    </div>
+                    <select id="producto-categoria" required>
+                      <!-- Las opciones de categorías se inyectan dinámicamente desde app.js -->
+                    </select>
+                  </div>
+
+                  <div class="form-group">
+                    <label for="producto-icono">Icono representativo:</label>
+                    <select id="producto-icono">
+                      <option value="scissors">Tijeras</option>
+                      <option value="shirt">Prenda / Camisa</option>
+                      <option value="shopping-bag">Bolso / Accesorio</option>
+                      <option value="file-text">Molde en PDF</option>
+                      <option value="sparkles">Destacado / Especial</option>
+                      <option value="layers">Moldería en capas</option>
+                    </select>
+                  </div>
+                </div>
+
+                <div class="form-group">
+                  <label for="producto-dificultad">Nivel de dificultad del molde:</label>
+                  <select id="producto-dificultad">
+                    <option value="">Sin especificar (no mostrar etiqueta)</option>
+                  </select>
+                  <small class="form-help-text">
+                    Se mostrará como etiqueta en la tarjeta del catálogo y en un cartel destacado con guía aclaratoria
+                    dentro del producto.
+                  </small>
+                </div>
+
+                <div class="form-group">
+                  <label for="producto-descripcion">Descripción detallada del molde:</label>
+                  <textarea id="producto-descripcion" rows="5" required spellcheck="true" lang="es" autocorrect="on"
+                    autocapitalize="sentences"
+                    placeholder="Ej: Molde en PDF con guía paso a paso y lista de materiales&#10;• Formato A4 listo para imprimir a tamaño real&#10;• Incluye especificaciones y recomendaciones de costura"></textarea>
+                </div>
+
+                <div class="form-group">
+                  <label for="producto-imagen"
+                    style="font-weight: 700; color: var(--primary-dark); display: flex; align-items: center; gap: 0.4rem; margin-bottom: 0.25rem;">
+                    <i data-lucide="images" class="ui-icon-xs"></i> Imágenes del molde:
+                  </label>
+                  <input type="file" id="producto-imagen" accept="image/*" multiple
+                    onchange="manejarSeleccionImagenesMultiples(this)">
+                  <small style="color: var(--text-muted); font-size: 0.8rem; display: block; margin-top: 0.25rem;">
+                    📸 Podés seleccionar una o varias imágenes. Se armará un carrusel interactivo en el catálogo y en el
+                    detalle del producto. La primera foto será la portada.
+                  </small>
+                  <div id="producto-imagenes-preview-grid" class="admin-images-preview-grid"
+                    style="display: none; margin-top: 0.75rem;"></div>
+                </div>
+
+                <!-- Casilla de Molde Gratuito -->
+                <div class="form-group"
+                  style="margin-bottom: 0.85rem; padding: 0.65rem 0.85rem; background: #f0fdf4; border: 1px solid #bbf7d0; border-radius: 8px;">
+                  <label
+                    style="display: flex; align-items: center; gap: 0.55rem; cursor: pointer; margin: 0; font-weight: 600; color: #15803d;">
+                    <input type="checkbox" id="producto-es-gratuito"
+                      onchange="alternarCamposMoldeGratuito(this.checked)" aria-label="Marcar como molde gratuito"
+                      style="width: 1.15rem; height: 1.15rem; cursor: pointer;">
+                    <span>🎁 Marcar como Molde Gratuito</span>
+                  </label>
+                </div>
+
+                <div class="form-row" id="bloque-precios-molde" style="margin-bottom: 0.75rem;">
+                  <div class="form-group" style="margin-bottom: 0;">
+                    <label for="producto-precio">Precio normal en ARS *:</label>
+                    <input type="number" id="producto-precio" required min="0" step="1" placeholder="Ej: 2500">
+                  </div>
+
+                  <div class="form-group" id="bloque-promo-molde" style="margin-bottom: 0;">
+                    <label for="producto-promo">¿Tiene promoción activa?</label>
+                    <select id="producto-promo" onchange="toggleCampoPromo()">
+                      <option value="no">Sin promoción</option>
+                      <option value="10">10% OFF (Descuento del 10%)</option>
+                      <option value="si">Con descuento personalizado</option>
+                    </select>
+                  </div>
+
+                  <div class="form-group" style="display: none;">
+                    <label for="producto-precio-usd">Precio en USD:</label>
+                    <input type="number" id="producto-precio-usd" min="0" step="0.01" placeholder="Ej: 2.50">
+                  </div>
+                </div>
+
+                <div class="form-row" id="grupo-precio-promo" style="display: none;">
+                  <div class="form-group">
+                    <label for="producto-precio-promo">Precio promocional en ARS:</label>
+                    <input type="number" id="producto-precio-promo" min="0" step="1" placeholder="Ej: 1900">
+                  </div>
+
+                  <div class="form-group" style="display: none;">
+                    <label for="producto-precio-promo-usd">Precio promo en USD:</label>
+                    <input type="number" id="producto-precio-promo-usd" min="0" step="0.01" placeholder="Ej: 1.90">
+                  </div>
+                </div>
+
+                <!-- Archivos del Molde: Subida Dual de PDFs (Molde + Especificaciones) + Video YouTube -->
+                <div class="admin-pdf-upload-stack"
+                  style="display: flex; flex-direction: column; gap: 0.85rem; margin-bottom: 1rem;">
+                  <div class="form-group"
+                    style="background: var(--bg-page); padding: 0.95rem; border-radius: 8px; border: 1px solid var(--border); margin-bottom: 0;">
+                    <label for="producto-archivo-file"
+                      style="font-weight: 700; color: var(--primary-dark); display: flex; align-items: center; gap: 0.4rem; margin-bottom: 0.25rem;">
+                      <i data-lucide="file-up" class="ui-icon-xs"></i> 1. Archivo del Molde (PDF):
+                    </label>
+                    <input type="file" id="producto-archivo-file" accept=".pdf,.zip,.rar" style="margin-top: 0.25rem;">
+                    <small style="color: var(--text-muted); font-size: 0.8rem; display: block; margin-top: 0.35rem;">
+                      Molde para imprimir en hojas A4.
+                    </small>
+                    <div id="producto-archivo-info" class="admin-file-loaded-badge" style="display: none;"></div>
+                  </div>
+
+                  <div class="form-group"
+                    style="background: var(--bg-page); padding: 0.95rem; border-radius: 8px; border: 1px solid var(--border); margin-bottom: 0;">
+                    <label for="producto-specs-file"
+                      style="font-weight: 700; color: var(--primary-dark); display: flex; align-items: center; gap: 0.4rem; margin-bottom: 0.25rem;">
+                      <i data-lucide="file-text" class="ui-icon-xs"></i> 2. Especificaciones y Materiales (PDF):
+                    </label>
+                    <input type="file" id="producto-specs-file" accept=".pdf,.zip,.rar" style="margin-top: 0.25rem;">
+                    <small style="color: var(--text-muted); font-size: 0.8rem; display: block; margin-top: 0.35rem;">
+                      Guía de armado, lista de materiales y recomendaciones.
+                    </small>
+                    <div id="producto-specs-info" class="admin-file-loaded-badge" style="display: none;"></div>
+                  </div>
+                </div>
+
+                <div class="form-group" style="margin-bottom: 1rem;">
+                  <label for="producto-link-video"
+                    style="font-weight: 700; color: var(--primary-dark); display: flex; align-items: center; gap: 0.4rem; margin-bottom: 0.25rem;">
+                    <i data-lucide="video" class="ui-icon-xs"></i> Video Tutorial en YouTube:
+                  </label>
+                  <input type="url" id="producto-link-video" placeholder="https://www.youtube.com/watch?v=..."
+                    autocomplete="off">
+                  <small style="color: var(--text-muted); font-size: 0.8rem; display: block; margin-top: 0.25rem;">
+                    Enlace al video de YouTube. Se comparte automáticamente al completar la compra o descarga gratuita.
+                  </small>
+                </div>
+
+                <div class="form-buttons">
+                  <button type="submit" class="btn btn-primary" id="btn-guardar-producto">Guardar Molde</button>
+                  <button type="button" class="btn btn-secondary" id="btn-cancelar-edicion" style="display: none;"
+                    onclick="resetearFormulario()">Cancelar Edición</button>
+                </div>
+              </form>
+            </div>
+
+            <!-- Tarjeta de Gestión de Categorías de Moldes -->
+            <div class="card admin-categories-card" id="admin-seccion-categorias">
+              <div class="admin-categories-header">
+                <div class="admin-cat-title-row">
+                  <h3>
+                    <i data-lucide="tags" class="ui-icon"></i> Gestión de Categorías
+                  </h3>
+                  <span class="badge" id="admin-total-categorias-badge">0 categorías</span>
+                </div>
+                <p class="admin-cat-subtitle">
+                  Agrega nuevas categorías o elimina las que ya no utilices. Si eliminas una categoría con moldes, estos
+                  pasarán a "Otros".
+                </p>
+              </div>
+
+              <!-- Formulario para agregar nueva categoría -->
+              <form id="form-nueva-categoria" onsubmit="event.preventDefault(); agregarNuevaCategoria();"
+                class="admin-add-cat-form">
+                <div class="input-with-btn-row">
+                  <input type="text" id="nueva-categoria-nombre"
+                    placeholder="Nombre de categoría (ej: Ropa Infantil, Lencería)..."
+                    aria-label="Nombre de la nueva categoría" required maxlength="40" autocomplete="off">
+                  <button type="submit" class="btn btn-primary btn-sm" id="btn-agregar-categoria">
+                    <i data-lucide="plus" class="ui-icon-xs"></i> Agregar
+                  </button>
+                </div>
+              </form>
+
+              <!-- Lista de categorías existentes con botón de eliminación -->
+              <div class="admin-cat-list-wrap">
+                <div class="cat-list-label">Categorías activas en el catálogo:</div>
+                <div id="admin-lista-categorias" class="admin-cat-chips-list">
+                  <!-- Chips renderizados dinámicamente desde app.js -->
+                </div>
+              </div>
+            </div>
+          </div>
+
+          <!-- Listado de moldes en el inventario -->
+          <div class="card admin-list-card">
+            <div class="admin-list-header">
+              <div>
+                <h3 style="margin: 0; font-size: 1.15rem;">Moldes en Catálogo (<span
+                    id="total-productos-count">0</span>)
+                </h3>
+                <p style="font-size: 0.78rem; color: var(--text-muted); margin: 0.2rem 0 0 0;">
+                  Inventario de moldería digital disponible en la tienda
+                </p>
+              </div>
+            </div>
+            <div id="tabla-admin-productos" class="admin-inventory-list">
+              <!-- Filas renderizadas desde app.js -->
+            </div>
           </div>
         </div>
       </div>
 
-      <!-- SECCIÓN DE CONFIGURACIÓN BANCARIA (DATOS PARA TRANSFERENCIAS) -->
-      <div class="card admin-bank-card">
-        <div class="admin-bank-header">
-          <div>
-            <h3 style="color: var(--primary-dark); margin-bottom: 0.25rem;">
-              <i data-lucide="landmark" class="ui-icon"></i> Configuración de Cuenta Bancaria
-            </h3>
-            <p style="color: var(--text-muted); font-size: 0.88rem; margin: 0;">
-              Modifica la cuenta bancaria donde los clientes realizarán sus transferencias. Los cambios se actualizan de
-              inmediato en el checkout.
-            </p>
-          </div>
-        </div>
-
-        <form id="form-config-banco" onsubmit="event.preventDefault(); guardarDatosBancariosDesdeAdmin();"
-          style="margin-top: 1rem;">
-          <div class="form-row">
-            <div class="form-group">
-              <label for="admin-banco-nombre">Banco o Billetera Virtual *</label>
-              <input type="text" id="admin-banco-nombre" required placeholder="Ej: Banco Nación / Mercado Pago">
-            </div>
-
-            <div class="form-group">
-              <label for="admin-banco-titular">Titular de la Cuenta *</label>
-              <input type="text" id="admin-banco-titular" required placeholder="Ej: Cosé con Giu - Giuliana">
+      <!-- PESTAÑA 3: CONFIGURACIÓN BANCARIA (DATOS PARA TRANSFERENCIAS) -->
+      <div id="admin-panel-banco" class="admin-tab-panel" role="tabpanel" aria-labelledby="tab-btn-banco"
+        style="display: none;">
+        <div class="card admin-bank-card">
+          <div class="admin-bank-header">
+            <div>
+              <h3 style="color: var(--primary-dark); margin-bottom: 0.25rem;">
+                <i data-lucide="landmark" class="ui-icon"></i> Configuración de Cuenta Bancaria
+              </h3>
+              <p style="color: var(--text-muted); font-size: 0.88rem; margin: 0;">
+                Modifica la cuenta bancaria donde los clientes realizarán sus transferencias. Los cambios se actualizan
+                de
+                inmediato en el checkout.
+              </p>
             </div>
           </div>
 
-          <div class="form-row">
-            <div class="form-group">
-              <label for="admin-banco-alias">Alias Bancario *</label>
-              <input type="text" id="admin-banco-alias" required placeholder="Ej: COSE.CON.GIU">
-            </div>
+          <form id="form-config-banco" onsubmit="event.preventDefault(); guardarDatosBancariosDesdeAdmin();"
+            style="margin-top: 1rem;">
+            <div class="form-row">
+              <div class="form-group">
+                <label for="admin-banco-nombre">Banco o Billetera Virtual *</label>
+                <input type="text" id="admin-banco-nombre" required placeholder="Ej: Banco Nación / Mercado Pago">
+              </div>
 
-            <div class="form-group">
-              <label for="admin-banco-cbu">CBU o CVU *</label>
-              <input type="text" id="admin-banco-cbu" required placeholder="Ej: 0000003100012345678901">
+              <div class="form-group">
+                <label for="admin-banco-titular">Titular de la Cuenta *</label>
+                <input type="text" id="admin-banco-titular" required placeholder="Ej: Cosé con Giu - Giuliana">
+              </div>
             </div>
-
-            <div class="form-group">
-              <label for="admin-banco-cuit">CUIT o CUIL *</label>
-              <input type="text" id="admin-banco-cuit" required placeholder="Ej: 27-38491204-4">
-            </div>
-          </div>
-
-          <div class="form-row" style="margin-top: 0.5rem; padding-top: 0.75rem; border-top: 1px dashed var(--border);">
-            <div class="form-group">
-              <label for="admin-tienda-whatsapp">WhatsApp Oficial de la Tienda *</label>
-              <input type="text" id="admin-tienda-whatsapp" required placeholder="Ej: +54 9 381 358-1558">
-              <small style="color: var(--text-muted); font-size: 0.78rem;">Se utiliza para abrir chats directos de
-                WhatsApp en la tienda y en la confirmación de compras.</small>
-            </div>
-
-            <div class="form-group">
-              <label for="admin-tienda-instagram">Instagram de la Tienda</label>
-              <input type="text" id="admin-tienda-instagram" placeholder="Ej: @cosecongiu">
-              <small style="color: var(--text-muted); font-size: 0.78rem;">Se muestra como enlace directo en el pie de
-                página para generar confianza.</small>
-            </div>
-          </div>
-
-          <!-- Configuración de Mercado Pago -->
-          <div style="margin-top: 0.75rem; padding-top: 0.75rem; border-top: 1px dashed var(--border);">
-            <h4
-              style="color: #007bb5; font-size: 0.95rem; margin-bottom: 0.35rem; display: flex; align-items: center; gap: 0.4rem;">
-              <i data-lucide="credit-card" class="ui-icon" style="color: #009ee3;"></i> Mercado Pago
-            </h4>
-            <p style="color: var(--text-muted); font-size: 0.82rem; margin-bottom: 0.75rem;">
-              Los cobros con tarjeta y dinero en cuenta se gestionan automáticamente a través de la pasarela oficial. Si
-              deseas recibir transferencias directas a tu CVU de MP, especifica tu alias aquí:
-            </p>
 
             <div class="form-row">
               <div class="form-group">
-                <label for="admin-mp-alias">Alias o CVU de Mercado Pago</label>
-                <input type="text" id="admin-mp-alias" placeholder="Ej: COSECONGIU.MP">
-                <small style="color: var(--text-muted); font-size: 0.78rem;">Alias de tu cuenta de Mercado Pago.</small>
+                <label for="admin-banco-alias">Alias Bancario *</label>
+                <input type="text" id="admin-banco-alias" required placeholder="Ej: COSE.CON.GIU">
+              </div>
+
+              <div class="form-group">
+                <label for="admin-banco-cbu">CBU o CVU *</label>
+                <input type="text" id="admin-banco-cbu" required placeholder="Ej: 0000003100012345678901">
+              </div>
+
+              <div class="form-group">
+                <label for="admin-banco-cuit">CUIT o CUIL *</label>
+                <input type="text" id="admin-banco-cuit" required placeholder="Ej: 27-38491204-4">
               </div>
             </div>
-          </div>
 
-          <div class="form-buttons" style="justify-content: flex-end; margin-top: 1rem;">
-            <button type="submit" class="btn btn-primary" id="btn-guardar-banco">
-              <i data-lucide="save" class="ui-icon"></i> Guardar Configuración de Tienda, Pagos y Bancos
-            </button>
-          </div>
-        </form>
+            <div class="form-row"
+              style="margin-top: 0.5rem; padding-top: 0.75rem; border-top: 1px dashed var(--border);">
+              <div class="form-group">
+                <label for="admin-tienda-whatsapp">WhatsApp Oficial de la Tienda *</label>
+                <input type="text" id="admin-tienda-whatsapp" required placeholder="Ej: +54 9 381 358-1558">
+                <small style="color: var(--text-muted); font-size: 0.78rem;">Se utiliza para abrir chats directos de
+                  WhatsApp en la tienda y en la confirmación de compras.</small>
+              </div>
+
+              <div class="form-group">
+                <label for="admin-tienda-instagram">Instagram de la Tienda</label>
+                <input type="text" id="admin-tienda-instagram" placeholder="Ej: @cosecongiu">
+                <small style="color: var(--text-muted); font-size: 0.78rem;">Se muestra como enlace directo en el pie de
+                  página para generar confianza.</small>
+              </div>
+            </div>
+
+            <!-- Configuración de Mercado Pago -->
+            <div style="margin-top: 0.75rem; padding-top: 0.75rem; border-top: 1px dashed var(--border);">
+              <h4
+                style="color: #007bb5; font-size: 0.95rem; margin-bottom: 0.35rem; display: flex; align-items: center; gap: 0.4rem;">
+                <i data-lucide="credit-card" class="ui-icon" style="color: #009ee3;"></i> Mercado Pago
+              </h4>
+              <p style="color: var(--text-muted); font-size: 0.82rem; margin-bottom: 0.75rem;">
+                Los cobros con tarjeta y dinero en cuenta se gestionan automáticamente a través de la pasarela oficial.
+                Si
+                deseas recibir transferencias directas a tu CVU de MP, especifica tu alias aquí:
+              </p>
+
+              <div class="form-row">
+                <div class="form-group">
+                  <label for="admin-mp-alias">Alias o CVU de Mercado Pago</label>
+                  <input type="text" id="admin-mp-alias" placeholder="Ej: COSECONGIU.MP">
+                  <small style="color: var(--text-muted); font-size: 0.78rem;">Alias de tu cuenta de Mercado
+                    Pago.</small>
+                </div>
+              </div>
+            </div>
+
+            <div class="form-buttons" style="justify-content: flex-end; margin-top: 1rem;">
+              <button type="submit" class="btn btn-primary" id="btn-guardar-banco">
+                <i data-lucide="save" class="ui-icon"></i> Guardar Configuración de Tienda, Pagos y Bancos
+              </button>
+            </div>
+          </form>
+        </div>
       </div>
     </section>
 
@@ -831,7 +879,8 @@
                 <strong>⚠️ Revisá que tu correo esté bien escrito:</strong>
               </div>
               <p class="checkout-email-warning-text">
-                Los enlaces de descarga se envían <strong>exclusivamente por email</strong> (no realizamos envíos por WhatsApp ni redes sociales).
+                Los enlaces de descarga se envían <strong>exclusivamente por email</strong> (no realizamos envíos por
+                WhatsApp ni redes sociales).
               </p>
             </div>
           </form>
@@ -1290,7 +1339,8 @@
             </div>
           </div>
 
-          <div class="modal-footer" style="padding: 1rem 0 0 0; margin-top: 0.75rem; border-top: 1px solid var(--border); display: flex; justify-content: flex-end; gap: 0.65rem;">
+          <div class="modal-footer"
+            style="padding: 1rem 0 0 0; margin-top: 0.75rem; border-top: 1px solid var(--border); display: flex; justify-content: flex-end; gap: 0.65rem;">
             <button type="button" class="btn btn-secondary" onclick="cerrarModalAdminEnviarMolde()">Cancelar</button>
             <button type="submit" id="btn-confirmar-envio-manual" class="btn btn-primary">
               <i data-lucide="send" class="ui-icon"></i> Enviar Archivos por Email
@@ -1369,7 +1419,8 @@
         <button type="button" class="btn btn-secondary btn-sm" onclick="recuperarVistaDesdeErrorBoundary()">
           <i data-lucide="home" class="ui-icon"></i> Ir al Catálogo
         </button>
-        <button type="button" id="eb-btn-reintentar" class="btn btn-primary btn-sm" onclick="reintentarDesdeErrorBoundary()">
+        <button type="button" id="eb-btn-reintentar" class="btn btn-primary btn-sm"
+          onclick="reintentarDesdeErrorBoundary()">
           <i data-lucide="refresh-cw" class="ui-icon"></i> Reintentar
         </button>
       </div>
@@ -1390,7 +1441,8 @@
   <div id="toast" class="toast toast-info" role="status" aria-live="polite" aria-atomic="true">
     <span id="toast-icon-wrap" class="toast-icon-wrap" aria-hidden="true"></span>
     <span id="toast-message" class="toast-message"></span>
-    <button type="button" class="toast-close-btn" onclick="ocultarToast()" aria-label="Cerrar notificación">&times;</button>
+    <button type="button" class="toast-close-btn" onclick="ocultarToast()"
+      aria-label="Cerrar notificación">&times;</button>
   </div>
 
   <!-- Pie de Página Enriquecido (Trust, Redes y Contacto) -->
@@ -1490,9 +1542,9 @@
   <!-- Cliente oficial de Supabase v2 desde CDN (versión fijada) -->
   <script src="https://unpkg.com/@supabase/supabase-js@2.46.1/dist/umd/supabase.js"></script>
   <!-- Conector y servicios de Supabase para producción -->
-  <script src="js/supabase.js?v=2.11"></script>
+  <script src="js/supabase.js?v=2.12"></script>
   <!-- Lógica principal de la aplicación -->
-  <script src="js/app.js?v=2.11"></script>
+  <script src="js/app.js?v=2.12"></script>
 </body>
 
 </html>

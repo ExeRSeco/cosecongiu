@@ -284,11 +284,17 @@ let filtrosCatalogo = {
   orden: "defecto" // "defecto", "precio-menor", "precio-mayor", "nombre"
 };
 
+const STORAGE_ADMIN_TAB = "cose_admin_active_tab";
+const TABS_ADMIN_VALIDOS = ["ventas", "catalogo", "banco"];
+const PEDIDOS_POR_PAGINA_ADMIN = 10;
+let tabAdminActual = "ventas";
+
 let filtrosAdmin = {
   busqueda: "",
   estado: "todos",
   fechaRapida: "todas",
-  fechaEspecifica: ""
+  fechaEspecifica: "",
+  pagina: 1
 };
 
 // Conjunto para controlar qué pedidos están expandidos en la lista de ventas
@@ -530,6 +536,7 @@ document.addEventListener("DOMContentLoaded", () => {
     cargarDatosBancarios();
     actualizarCategoriasUI();
     renderSelectsDificultad();
+    inicializarTabAdmin();
     renderCatalogo();
     renderCarrito();
     renderAdmin();
@@ -2513,6 +2520,7 @@ function renderCatalogoInterno() {
     `;
   }).join("");
 
+  renderPaginacionPedidosAdmin(totalResultados, totalPaginas, inicioIdx, finIdx);
   actualizarIconosLucide();
 }
 
@@ -3990,6 +3998,9 @@ function editarProducto(id) {
   const itemEl = document.getElementById(`admin-prod-item-${producto.id}`);
   if (itemEl) itemEl.classList.add("editing");
 
+  // Asegurar que la pestaña de Catálogo esté visible antes de hacer scroll al formulario
+  cambiarTabAdmin("catalogo", { scroll: false });
+
   // Hacer scroll suave hacia el formulario respetando el margen del encabezado fijo
   const formCard = document.querySelector(".admin-form-card");
   if (formCard) {
@@ -4103,11 +4114,109 @@ function resetearFormulario() {
   if (previewImg) previewImg.src = "";
 }
 
+function inicializarTabAdmin() {
+  try {
+    const guardada = sessionStorage.getItem(STORAGE_ADMIN_TAB);
+    if (guardada && TABS_ADMIN_VALIDOS.includes(guardada)) {
+      tabAdminActual = guardada;
+    }
+  } catch (e) {
+    tabAdminActual = "ventas";
+  }
+  aplicarTabAdminUI(tabAdminActual);
+}
+
+function aplicarTabAdminUI(tab) {
+  const tabFinal = TABS_ADMIN_VALIDOS.includes(tab) ? tab : "ventas";
+  tabAdminActual = tabFinal;
+
+  for (const t of TABS_ADMIN_VALIDOS) {
+    const btn = document.getElementById(`tab-btn-${t}`);
+    const panel = document.getElementById(`admin-panel-${t}`);
+    const activo = t === tabFinal;
+    if (btn) {
+      btn.classList.toggle("active", activo);
+      btn.setAttribute("aria-selected", activo ? "true" : "false");
+    }
+    if (panel) {
+      panel.style.display = activo ? "block" : "none";
+      panel.classList.toggle("active", activo);
+    }
+  }
+
+  const searchCard = document.getElementById("admin-search-card");
+  const searchInput = document.getElementById("admin-busqueda");
+  if (searchCard) {
+    searchCard.style.display = tabFinal === "banco" ? "none" : "block";
+  }
+  if (searchInput) {
+    searchInput.placeholder = tabFinal === "catalogo"
+      ? "Buscar molde por nombre, categoría o nivel..."
+      : "Buscar pedido, comprador, email o molde...";
+  }
+}
+
+function cambiarTabAdmin(tab, opciones = {}) {
+  const { scroll = false } = opciones;
+  const tabFinal = TABS_ADMIN_VALIDOS.includes(tab) ? tab : "ventas";
+  try {
+    sessionStorage.setItem(STORAGE_ADMIN_TAB, tabFinal);
+  } catch (e) {
+    // ignorar si sessionStorage está restringido
+  }
+
+  aplicarTabAdminUI(tabFinal);
+  actualizarIconosLucide();
+
+  if (scroll) {
+    const target = document.getElementById(`admin-panel-${tabFinal}`);
+    if (target) target.scrollIntoView({ behavior: "smooth", block: "start" });
+  }
+}
+
+function actualizarBadgesTabsAdmin() {
+  const metricas = calcularMetricasAdmin();
+  const badgePend = document.getElementById("admin-tab-badge-pendientes");
+  if (badgePend) {
+    if (metricas.pendientes > 0) {
+      badgePend.textContent = metricas.pendientes;
+      badgePend.style.display = "inline-flex";
+    } else {
+      badgePend.style.display = "none";
+    }
+  }
+
+  const badgeCat = document.getElementById("admin-tab-badge-catalogo");
+  if (badgeCat) {
+    badgeCat.textContent = productos.length;
+  }
+
+  const quickChips = document.getElementById("admin-orders-quick-chips");
+  if (quickChips) {
+    const opcionesEstado = [
+      { id: "todos", label: "Todos", count: metricas.totalPedidos, extra: "" },
+      { id: "pendiente", label: "Pendientes", count: metricas.pendientes, extra: metricas.pendientes > 0 ? "pendientes-alerta" : "" },
+      { id: "completada", label: "Completadas", count: metricas.completados, extra: "" },
+      { id: "cancelada", label: "Canceladas", count: metricas.cancelados, extra: "" }
+    ];
+    quickChips.innerHTML = opcionesEstado.map(op => `
+      <button type="button" class="order-status-chip ${op.extra} ${filtrosAdmin.estado === op.id ? "active" : ""}" onclick="seleccionarFiltroEstadoAdmin('${op.id}')">
+        <span>${op.label}</span>
+        <span>(${op.count})</span>
+      </button>
+    `).join("");
+  }
+}
+
 function renderAdmin() {
-  return ejecutarConErrorBoundary("Panel de Administración", renderAdminInterno, "tabla-admin-productos", renderAdmin);
+  const contenedorFallback = tabAdminActual === "catalogo"
+    ? "tabla-admin-productos"
+    : (tabAdminActual === "ventas" ? "lista-admin-pedidos" : null);
+  return ejecutarConErrorBoundary("Panel de Administración", renderAdminInterno, contenedorFallback, renderAdmin);
 }
 
 function renderAdminInterno() {
+  aplicarTabAdminUI(tabAdminActual);
   renderMetricasAdmin();
   renderPedidosAdmin();
   renderCatalogoAdmin();
@@ -4160,6 +4269,7 @@ function renderMetricasAdmin() {
 let debounceTimerBusquedaAdmin = null;
 function filtrarAdminPorBusqueda(query) {
   filtrosAdmin.busqueda = (query || "").trim().toLowerCase();
+  filtrosAdmin.pagina = 1;
   const btnClear = document.getElementById("btn-clear-admin-search");
   if (btnClear) {
     btnClear.style.display = filtrosAdmin.busqueda ? "flex" : "none";
@@ -4176,11 +4286,24 @@ function limpiarBusquedaAdmin() {
   const input = document.getElementById("admin-busqueda");
   if (input) input.value = "";
   filtrosAdmin.busqueda = "";
+  filtrosAdmin.pagina = 1;
   const btnClear = document.getElementById("btn-clear-admin-search");
   if (btnClear) btnClear.style.display = "none";
   renderPedidosAdmin();
   renderCatalogoAdmin();
   if (input) input.focus();
+}
+
+function seleccionarFiltroEstadoAdmin(nuevoEstado) {
+  const estadosValidos = ["todos", "pendiente", "completada", "cancelada"];
+  const estadoFinal = estadosValidos.includes(nuevoEstado) ? nuevoEstado : "todos";
+  filtrosAdmin.estado = estadoFinal;
+  filtrosAdmin.pagina = 1;
+
+  const selectEstado = document.getElementById("filtro-pedidos-estado");
+  if (selectEstado) selectEstado.value = estadoFinal;
+
+  renderPedidosAdmin();
 }
 
 function filtrarPedidosAdmin() {
@@ -4191,8 +4314,79 @@ function filtrarPedidosAdmin() {
   filtrosAdmin.estado = filtroEstado ? filtroEstado.value : "todos";
   filtrosAdmin.fechaRapida = filtroFechaRapida ? filtroFechaRapida.value : "todas";
   filtrosAdmin.fechaEspecifica = filtroFechaInput ? filtroFechaInput.value : "";
+  filtrosAdmin.pagina = 1;
 
   renderPedidosAdmin();
+}
+
+function cambiarPaginaPedidosAdmin(nuevaPagina) {
+  const num = parseInt(nuevaPagina, 10);
+  if (isNaN(num) || num < 1) return;
+  filtrosAdmin.pagina = num;
+  renderPedidosAdmin();
+
+  const ordersCard = document.querySelector(".admin-orders-card");
+  if (ordersCard) {
+    ordersCard.scrollIntoView({ behavior: "smooth", block: "start" });
+  }
+}
+
+function construirNumerosPagina(actual, totalPaginas) {
+  if (totalPaginas <= 7) {
+    return Array.from({ length: totalPaginas }, (_, idx) => idx + 1);
+  }
+  const paginas = [1];
+  if (actual > 3) paginas.push("...");
+  const inicio = Math.max(2, actual - 1);
+  const fin = Math.min(totalPaginas - 1, actual + 1);
+  for (let p = inicio; p <= fin; p++) paginas.push(p);
+  if (actual < totalPaginas - 2) paginas.push("...");
+  paginas.push(totalPaginas);
+  return paginas;
+}
+
+function renderPaginacionPedidosAdmin(totalResultados, totalPaginas, inicioIdx, finIdx) {
+  const bar = document.getElementById("admin-pedidos-paginacion");
+  if (!bar) return;
+
+  if (totalResultados === 0 || totalPaginas <= 1) {
+    bar.innerHTML = "";
+    bar.style.display = "none";
+    return;
+  }
+
+  const paginaActual = filtrosAdmin.pagina;
+  const items = construirNumerosPagina(paginaActual, totalPaginas);
+  const botonesPaginas = items.map(item => {
+    if (item === "...") {
+      return `<span class="admin-page-ellipsis" aria-hidden="true">…</span>`;
+    }
+    return `
+      <button type="button" class="admin-page-btn ${item === paginaActual ? "active" : ""}"
+        onclick="cambiarPaginaPedidosAdmin(${item})"
+        ${item === paginaActual ? 'aria-current="page"' : ""}>
+        ${item}
+      </button>
+    `;
+  }).join("");
+
+  bar.style.display = "flex";
+  bar.innerHTML = `
+    <span class="admin-pagination-info">
+      Mostrando ${inicioIdx + 1}–${finIdx} de ${totalResultados} ventas
+    </span>
+    <div class="admin-pagination-controls" aria-label="Paginación de ventas">
+      <button type="button" class="admin-page-btn" onclick="cambiarPaginaPedidosAdmin(${paginaActual - 1})"
+        ${paginaActual <= 1 ? "disabled" : ""} aria-label="Página anterior">
+        ← Anterior
+      </button>
+      ${botonesPaginas}
+      <button type="button" class="admin-page-btn" onclick="cambiarPaginaPedidosAdmin(${paginaActual + 1})"
+        ${paginaActual >= totalPaginas ? "disabled" : ""} aria-label="Página siguiente">
+        Siguiente →
+      </button>
+    </div>
+  `;
 }
 
 function toggleDetallePedido(pedidoId) {
@@ -4205,12 +4399,14 @@ function toggleDetallePedido(pedidoId) {
 }
 
 /**
- * Renderiza el listado de ventas en tarjetas expandibles con color según estado
+ * Renderiza el listado de ventas en tarjetas expandibles paginadas con color según estado
  */
 function renderPedidosAdmin() {
   const contenedor = document.getElementById("lista-admin-pedidos");
   const contador = document.getElementById("total-pedidos-count");
   if (!contenedor) return;
+
+  actualizarBadgesTabsAdmin();
 
   const hoy = new Date();
   const hoyStr = obtenerFechaLocalTexto(hoy);
@@ -4280,7 +4476,12 @@ function renderPedidosAdmin() {
 
   if (contador) contador.textContent = pedidosFiltrados.length;
 
-  if (pedidosFiltrados.length === 0) {
+  const totalResultados = pedidosFiltrados.length;
+  const totalPaginas = Math.max(1, Math.ceil(totalResultados / PEDIDOS_POR_PAGINA_ADMIN));
+  if (filtrosAdmin.pagina > totalPaginas) filtrosAdmin.pagina = totalPaginas;
+  if (filtrosAdmin.pagina < 1) filtrosAdmin.pagina = 1;
+
+  if (totalResultados === 0) {
     contenedor.innerHTML = `
       <div style="text-align: center; padding: 2.5rem 1rem; background: var(--bg-card); border-radius: 10px; border: 1px dashed var(--border);">
         <div style="margin-bottom: 0.4rem;"><i data-lucide="inbox" style="width: 2.5rem; height: 2.5rem; color: var(--text-muted);"></i></div>
@@ -4288,11 +4489,16 @@ function renderPedidosAdmin() {
         <p style="color: var(--text-muted); font-size: 0.9rem; margin-top: 0.25rem;">Prueba ajustando los filtros de fecha, estado o búsqueda.</p>
       </div>
     `;
+    renderPaginacionPedidosAdmin(0, 1, 0, 0);
     actualizarIconosLucide();
     return;
   }
 
-  contenedor.innerHTML = pedidosFiltrados.map(pedido => {
+  const inicioIdx = (filtrosAdmin.pagina - 1) * PEDIDOS_POR_PAGINA_ADMIN;
+  const finIdx = Math.min(inicioIdx + PEDIDOS_POR_PAGINA_ADMIN, totalResultados);
+  const pedidosPagina = pedidosFiltrados.slice(inicioIdx, finIdx);
+
+  contenedor.innerHTML = pedidosPagina.map(pedido => {
     const estaExpandido = pedidosExpandidos.has(pedido.id);
 
     const estadoPill = {
@@ -4467,6 +4673,7 @@ function renderPedidosAdmin() {
     `;
   }).join("");
 
+  renderPaginacionPedidosAdmin(totalResultados, totalPaginas, inicioIdx, finIdx);
   actualizarIconosLucide();
 }
 
@@ -4999,6 +5206,7 @@ function renderCatalogoAdmin() {
     `;
   }).join("");
 
+  renderPaginacionPedidosAdmin(totalResultados, totalPaginas, inicioIdx, finIdx);
   actualizarIconosLucide();
 }
 
