@@ -2520,7 +2520,6 @@ function renderCatalogoInterno() {
     `;
   }).join("");
 
-  renderPaginacionPedidosAdmin(totalResultados, totalPaginas, inicioIdx, finIdx);
   actualizarIconosLucide();
 }
 
@@ -5206,7 +5205,6 @@ function renderCatalogoAdmin() {
     `;
   }).join("");
 
-  renderPaginacionPedidosAdmin(totalResultados, totalPaginas, inicioIdx, finIdx);
   actualizarIconosLucide();
 }
 
